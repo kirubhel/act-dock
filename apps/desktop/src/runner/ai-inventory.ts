@@ -1,3 +1,4 @@
+import { skillOverlaps } from "./ai-overlap";
 import { createHash } from "node:crypto";
 import { createReadStream } from "node:fs";
 import { cp, lstat, mkdir, readdir, readFile, readlink, realpath, rename, stat, symlink, unlink } from "node:fs/promises";
@@ -538,7 +539,8 @@ export class AiToolkit {
     this.removables = removables;
     this.skillEntries = skills;
     skills.sort((a, b) => a.name.localeCompare(b.name) || a.tool.localeCompare(b.tool));
-    return { scannedAt: new Date().toISOString(), home, models, skills, duplicates, toolData, notes };
+    const overlaps = skillOverlaps(skills);
+    return { scannedAt: new Date().toISOString(), home, models, skills, duplicates, overlaps, toolData, notes };
   }
 
   /** Searches apps, app data, config and projects for use of the models found by the latest scan. Slow, so it is separate from scan(). */

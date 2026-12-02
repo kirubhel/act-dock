@@ -316,10 +316,27 @@ export type AiDuplicateGroup = {
   verdict: "identical" | "different" | "possible";
   itemIds: string[]; keepId?: string; reclaimBytes: number; note: string;
 };
+/** One skill in an overlap group, across every tool that holds it. */
+export type AiOverlapSkill = {
+  name: string; description: string; origin: AiSkillOrigin; tools: string[];
+  /** Every entry of this skill, so removing the skill removes it from each tool. */
+  itemIds: string[]; removable: boolean; bytes: number; reclaimBytes: number;
+};
+/** Different skills that seem to do the same job. Judged from their descriptions, so it is a lead to review, never proof. */
+export type AiOverlapGroup = {
+  id: string; name: string; skills: AiOverlapSkill[];
+  /** Name of the skill suggested to keep. */
+  keepName: string;
+  /** How alike the closest pair reads, 0 to 100. */
+  score: number;
+  /** Words the descriptions have in common. */
+  shared: string[];
+  note: string;
+};
 export type AiToolData = { tool: string; path: string; bytes: number; parts: { name: string; bytes: number }[] };
 export type AiInventory = {
   scannedAt: string; home: string;
-  models: AiModel[]; skills: AiSkillEntry[]; duplicates: AiDuplicateGroup[]; toolData: AiToolData[];
+  models: AiModel[]; skills: AiSkillEntry[]; duplicates: AiDuplicateGroup[]; overlaps: AiOverlapGroup[]; toolData: AiToolData[];
   notes: string[];
 };
 export type AiRemovalItem = { id: string; name: string; path: string; action: "trash" | "ollama-model" | "relink" | "install"; bytes: number; warnings: string[] };
@@ -931,6 +948,13 @@ const aiInventorySchema = z.object({
   duplicates: z.array(z.object({
     id: z.string(), subject: z.enum(["skill", "model"]), name: z.string(), verdict: z.enum(["identical", "different", "possible"]),
     itemIds: z.array(z.string()), keepId: z.string().optional(), reclaimBytes: z.number(), note: z.string(),
+  })),
+  overlaps: z.array(z.object({
+    id: z.string(), name: z.string(), keepName: z.string(), score: z.number(), shared: z.array(z.string()), note: z.string(),
+    skills: z.array(z.object({
+      name: z.string(), description: z.string(), origin: z.enum(AI_SKILL_ORIGINS), tools: z.array(z.string()),
+      itemIds: z.array(z.string()), removable: z.boolean(), bytes: z.number(), reclaimBytes: z.number(),
+    })),
   })),
   toolData: z.array(z.object({ tool: z.string(), path: z.string(), bytes: z.number(), parts: z.array(z.object({ name: z.string(), bytes: z.number() })) })),
   notes: z.array(z.string()),

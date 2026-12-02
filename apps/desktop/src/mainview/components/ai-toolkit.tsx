@@ -10,7 +10,7 @@ import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, D
 import { api, revealPath } from "@/lib/api";
 import { Empty, fail } from "./common";
 import { AI_INSTALL_TARGETS, AI_SKILL_CATEGORIES } from "../../shared/contracts";
-import type { AiDuplicateGroup, AiInstallTarget, AiInventory, AiItemBase, AiRemovalResult, AiSkillEntry, AiSkillOrigin, AiUsage } from "../../shared/contracts";
+import type { AiDuplicateGroup, AiInstallTarget, AiOverlapGroup, AiInventory, AiItemBase, AiRemovalResult, AiSkillEntry, AiSkillOrigin, AiUsage } from "../../shared/contracts";
 
 const bytesLabel = (n: number) => {
   if (n < 1024) return `${n} B`;
@@ -22,6 +22,8 @@ const bytesLabel = (n: number) => {
 const sourceLabel: Record<string, string> = { ollama: "Ollama", huggingface: "Hugging Face", lmstudio: "LM Studio", file: "File" };
 const toolLabel = (tool: string) => ({ claude: "Claude", agents: "Shared (.agents)", codex: "Codex", gemini: "Gemini", antigravity: "Antigravity", cursor: "Cursor", opencode: "OpenCode" })[tool] ?? tool;
 const usageKind: Record<AiUsage["kind"], string> = { running: "running now", app: "installed app", "app-data": "app data", config: "config", project: "project" };
+
+const DISMISSED_KEY = "act-dock.ai-overlaps-dismissed";
 
 type Pending =
   | { kind: "remove" | "repair"; ids: string[]; result?: AiRemovalResult; loading: boolean; error?: string }
@@ -67,6 +69,11 @@ export function AiToolkitView() {
   const [origin, setOrigin] = useState<"all" | "installed" | "built-in" | "own">("all");
   // Which copy to keep in each duplicate group; unset means the scan's suggestion.
   const [keep, setKeep] = useState<Record<string, string>>({});
+  // Overlap groups the user marked "not an overlap", remembered across scans.
+  const [dismissed, setDismissed] = useState<Set<string>>(() => {
+    try { return new Set(JSON.parse(localStorage.getItem(DISMISSED_KEY) || "[]") as string[]); } catch { return new Set(); }
+  });
+  const [keepSkill, setKeepSkill] = useState<Record<string, string>>({});
   const generation = useRef(0);
 
   const scan = useCallback(async () => {
@@ -75,7 +82,7 @@ export function AiToolkitView() {
     try {
       const inv = await api("scan_ai_inventory", {});
       if (mine !== generation.current) return;
-      setInventory(inv); setSelected(new Set()); setKeep({}); setUsage(null); setUsageNotes([]);
+      setInventory(inv); setSelected(new Set()); setKeep({}); setKeepSkill({}); setUsage(null); setUsageNotes([]);
       // Finding which apps use each model reads many files, so it follows the scan instead of delaying it.
       void api("scan_ai_usage", {}).then((report) => { if (mine === generation.current) { setUsage(report.usage); setUsageNotes(report.notes); } }).catch(() => { if (mine === generation.current) setUsage({}); });
     } catch (e) { setError(fail(e)); }
@@ -131,6 +138,15 @@ export function AiToolkitView() {
   const totalModelBytes = (inventory?.models ?? []).reduce((a, m) => a + m.bytes, 0);
   const brokenCount = (inventory?.skills ?? []).filter((s) => s.broken).length;
   const dupSavings = (inventory?.duplicates ?? []).reduce((a, d) => a + d.reclaimBytes, 0);
+
+  const overlaps = (inventory?.overlaps ?? []).filter((g) => !dismissed.has(g.id));
+  const keptSkillIn = (g: AiOverlapGroup) => keepSkill[g.id] ?? g.keepName;
+  const removableOverlap = (g: AiOverlapGroup) => g.skills.filter((s) => s.name !== keptSkillIn(g) && s.itemIds.length > 0);
+  function dismissOverlap(id: string) {
+    const next = new Set(dismissed).add(id);
+    setDismissed(next);
+    try { localStorage.setItem(DISMISSED_KEY, JSON.stringify([...next])); } catch { /* storage unavailable: it only lasts this session */ }
+  }
 
   const keptIn = (g: AiDuplicateGroup) => keep[g.id] ?? g.keepId ?? g.itemIds[0];
   const removableIn = (id: string) => (byId.get(id) as { removable?: boolean } | undefined)?.removable !== false && byId.has(id);
@@ -209,6 +225,7 @@ export function AiToolkitView() {
           {inventory && <>
             <span><strong>{inventory.models.length}</strong> models · {bytesLabel(totalModelBytes)}</span>
             <span><strong>{groups.length}</strong> skills · <strong>{inventory.skills.length - inventory.skills.filter((s) => s.kind === "skill").length}</strong> agents and commands</span>
+            <span><strong>{overlaps.length}</strong> overlapping skill group{overlaps.length === 1 ? "" : "s"}</span>
             <span><strong>{inventory.duplicates.length}</strong> duplicate group{inventory.duplicates.length === 1 ? "" : "s"}{dupSavings > 0 && ` · ${bytesLabel(dupSavings)} to reclaim`}</span>
             {brokenCount > 0 && <span className="ai-warn"><strong>{brokenCount}</strong> broken link{brokenCount === 1 ? "" : "s"}</span>}
           </>}
@@ -226,6 +243,7 @@ export function AiToolkitView() {
           <TabsList>
             <TabsTrigger value="models">Models ({inventory.models.length})</TabsTrigger>
             <TabsTrigger value="skills">Skills ({groups.length})</TabsTrigger>
+            <TabsTrigger value="overlaps">Overlaps ({overlaps.length})</TabsTrigger>
             <TabsTrigger value="duplicates">Duplicates ({inventory.duplicates.length})</TabsTrigger>
             <TabsTrigger value="data">Tool data</TabsTrigger>
             <TabsTrigger value="help">How to use</TabsTrigger>
@@ -314,6 +332,49 @@ export function AiToolkitView() {
             )}
           </TabsContent>
 
+          <TabsContent value="overlaps">
+            <p className="field-help">Different skills whose descriptions read as doing the same job, so your tools may load two where one would do. This is judged from wording, so read both before removing one. Removing a skill moves it from every tool that has it to the Trash.</p>
+            {overlaps.length === 0 ? <Empty title="No overlapping skills" description="No two skills have descriptions close enough to look like the same job." icon={<Boxes className="size-6" />} /> : (
+              <ul className="ai-list">
+                {overlaps.map((g) => (
+                  <li key={g.id} className="ai-row ai-dup">
+                    <div className="ai-row-main">
+                      <div className="ai-row-title"><strong>{g.skills.map((s) => s.name).join(" · ")}</strong><Badge variant="outline">{g.score}% alike</Badge></div>
+                      <p className="ai-row-desc">{g.note}</p>
+                      {g.shared.length > 0 && <p className="ai-row-use"><span>Both mention:</span> {g.shared.join(", ")}</p>}
+                      <ul className="ai-dup-items">
+                        {g.skills.map((s) => {
+                          const kept = keptSkillIn(g) === s.name;
+                          return (
+                            <li key={s.name} data-kept={kept || undefined}>
+                              <label className="ai-keep" title="Keep this skill and remove the others">
+                                <input type="radio" name={`keep-${g.id}`} checked={kept} onChange={() => setKeepSkill((prev) => ({ ...prev, [g.id]: s.name }))} />
+                                <span>{kept ? "Keep" : "Keep this"}</span>
+                              </label>
+                              <span>
+                                <strong>{s.name}</strong> <Badge variant="outline">{s.origin}</Badge> <span className="ai-detail">{s.tools.map(toolLabel).join(", ")}</span>
+                                <span className="ai-row-desc block">{s.description}</span>
+                              </span>
+                              <span className="ai-size">{bytesLabel(s.bytes)}</span>
+                            </li>
+                          );
+                        })}
+                      </ul>
+                    </div>
+                    <div className="ai-row-side">
+                      <Button size="sm" variant="outline" disabled={!removableOverlap(g).length}
+                        title={removableOverlap(g).length ? undefined : "The other skills are built into a tool and cannot be removed here"}
+                        onClick={() => void preview({ kind: "remove", ids: removableOverlap(g).flatMap((s) => s.itemIds), loading: true })}>
+                        <Trash2 className="size-3.5" />Keep {keptSkillIn(g)}, remove {removableOverlap(g).length} other{removableOverlap(g).length === 1 ? "" : "s"}…
+                      </Button>
+                      <Button size="sm" variant="ghost" onClick={() => dismissOverlap(g.id)} title="They do different jobs. Stop suggesting this pair.">Not an overlap</Button>
+                    </div>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </TabsContent>
+
           <TabsContent value="duplicates">
             {inventory.duplicates.length === 0 ? <Empty title="No duplicates" description="Skills that are links to one shared folder are counted once, so they do not show up here." icon={<Boxes className="size-6" />} /> : (
               <ul className="ai-list">
@@ -386,6 +447,7 @@ export function AiToolkitView() {
               <h2>Good to know</h2>
               <ul>
                 <li>"Used by" is evidence, not proof: an app is listed when its files, data, logs or a project's source name the model, or when it has the model open right now. Hover a badge to see the line that matched.</li>
+                <li>"Overlaps" lists different skills whose descriptions read as the same job. Pick the one to keep and the rest move to the Trash, or choose "Not an overlap" for a pair that does different things.</li>
                 <li>A skill that other tools link to is counted once. Removing a link never touches the original.</li>
                 <li>Two Ollama tags can share the same weights, so removing one frees less than its size.</li>
                 <li>"Repair link" re-points a broken skill link at the folder it most likely moved to.</li>

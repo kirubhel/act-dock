@@ -402,3 +402,53 @@ describe("skill origin", () => {
     expect(of("imagegen").origin).toBe("built-in");
   });
 });
+
+describe("overlapping skills", () => {
+  const put = (tool: string, name: string, description: string) => write(join(home, tool, "skills", name, "SKILL.md"), skill(name, description));
+  // Enough unrelated skills that ordinary words stop counting as evidence.
+  const filler = async () => {
+    const topics = ["kubernetes cluster autoscaling", "sqlite migration rollback", "oauth token rotation", "pdf form filling", "audio transcription batches", "svg icon optimization", "regex lookbehind debugging", "calendar invite parsing"];
+    for (const [i, t] of topics.entries()) await put(".agents", `filler-${i}`, `Handles ${t} for teams that need ${t} every week.`);
+  };
+
+  test("two skills with different names that describe the same job are grouped, suggesting your own standard", async () => {
+    await filler();
+    await put(".agents", "matrix-nextjs", "Enforces Next.js App Router conventions for server components, server actions, data fetching and caching in React frontends.");
+    await put(".codex", "react-frontend-guide", "Guidance for Next.js App Router frontends covering server components, server actions, data fetching and caching in React.");
+    const inv = await kit.scan();
+    expect(inv.overlaps).toHaveLength(1);
+    const group = inv.overlaps[0];
+    expect(group.skills.map((s) => s.name).sort()).toEqual(["matrix-nextjs", "react-frontend-guide"]);
+    expect(group.shared).toContain("server");
+    expect(group.score).toBeGreaterThan(30);
+    expect(group.skills.every((s) => s.itemIds.length === 1)).toBe(true);
+  });
+
+  test("skills on different topics, shared boilerplate wording, and skills that point at each other are not overlaps", async () => {
+    await filler();
+    // Many skills phrased from one template: the template wording must not make them look alike.
+    for (const topic of ["database", "backend", "security", "testing", "deployment", "observability", "performance", "documentation"])
+      await put(".agents", `matrix-${topic}`, `Enforces Matrix Technology ${topic} conventions for multi-agent workflows`);
+    await put(".agents", "matrix-ui", "Enforces Matrix Technology UI design conventions for multi-agent workflows");
+    await put(".agents", "matrix-ux", "Enforces Matrix Technology UX design conventions for multi-agent workflows");
+    await put(".agents", "pg-queue", "Runs durable job queues on PostgreSQL with advisory locks, retries and dead letter tables. For the scheduler, see pg-cron.");
+    await put(".agents", "pg-cron", "Schedules recurring PostgreSQL jobs with advisory locks, retries and dead letter tables. Pairs with pg-queue.");
+    expect((await kit.scan()).overlaps).toEqual([]);
+  });
+
+  test("a skill linked into several tools is one skill, and removing it covers every copy", async () => {
+    await filler();
+    await put(".agents", "api-guide", "Designs REST endpoints with pagination, idempotency keys, error envelopes and versioning rules.");
+    await put(".codex", "rest-standards", "Standards for REST endpoints covering pagination, idempotency keys, error envelopes and versioning rules.");
+    await mkdir(join(home, ".claude/skills"), { recursive: true });
+    await symlink(join(home, ".codex/skills/rest-standards"), join(home, ".claude/skills/rest-standards"));
+    const inv = await kit.scan();
+    expect(inv.overlaps).toHaveLength(1);
+    const rest = inv.overlaps[0].skills.find((s) => s.name === "rest-standards")!;
+    expect(rest.tools.sort()).toEqual(["claude", "codex"]);
+    expect(rest.itemIds).toHaveLength(2);
+    const result = await kit.remove(rest.itemIds, false);
+    expect(result.failed).toEqual([]);
+    expect(existsSync(join(home, ".codex/skills/rest-standards"))).toBe(false);
+  });
+});
