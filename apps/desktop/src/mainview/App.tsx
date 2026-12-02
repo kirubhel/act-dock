@@ -503,6 +503,20 @@ function Workspace() {
     setMobileRun(true);
     if (!runnerStopped) void refresh();
   }
+  const [reloadingRemote, setReloadingRemote] = useState(false);
+  /** Bumped by the reload button so the open branch list and pipeline re-read from the Git provider. */
+  const [remoteReload, setRemoteReload] = useState(0);
+  async function reloadRemote() {
+    if (reloadingRemote) return;
+    setReloadingRemote(true);
+    try {
+      // The runner checks every project's pull requests and latest pipelines, which updates the sidebar badges.
+      await api("refresh_remote", {});
+      setRemoteReload((n) => n + 1);
+      toast.success("Checked branches and pipelines");
+    } catch (e) { toast.error(fail(e)); }
+    finally { setReloadingRemote(false); }
+  }
   const remoteStatus = useRemotePipelineWatch(projects, (project, pipeline) => {
     const { title, body, ok } = announce(project, pipeline);
     (ok ? toast.success : toast.error)(title, { description: body });
@@ -539,9 +553,14 @@ function Workspace() {
           <SidebarGroup>
             <div className="sidebar-section-heading">
               <SidebarGroupLabel>Projects</SidebarGroupLabel>
-              <IconButton label="Add project" onClick={() => void openAdd()}>
-                <Plus className="size-4" />
-              </IconButton>
+              <div className="flex items-center gap-0.5">
+                <IconButton label="Reload branches and running pipelines" disabled={reloadingRemote || !projects.length} onClick={() => void reloadRemote()}>
+                  <RefreshCw className={`size-4 ${reloadingRemote ? "animate-spin" : ""}`} />
+                </IconButton>
+                <IconButton label="Add project" onClick={() => void openAdd()}>
+                  <Plus className="size-4" />
+                </IconButton>
+              </div>
             </div>
             {projects.length >= 5 && (
               <div className="px-2 pt-1 pb-1.5">
@@ -1011,7 +1030,7 @@ function Workspace() {
                 </div>
               </div>
               {project && <PullRequestPanel project={project} selected={prSel?.projectId === project.id ? prSel.number : null} onSelect={(sel) => { setPrSel(sel); if (sel) { setRemoteSel(null); setMobileRun(true); } }} onConfigure={() => { setProjectTab("git"); setView("project-settings"); }} />}
-              {project && <BranchPipelinePanel project={project} selected={remoteSel?.projectId === project.id ? remoteSel.branch.branch : null} onSelect={(sel) => { setRemoteSel(sel); if (sel) { setPrSel(null); setMobileRun(true); } }} onConfigure={() => { setProjectTab("git"); setView("project-settings"); }} />}
+              {project && <BranchPipelinePanel project={project} reloadSignal={remoteReload} selected={remoteSel?.projectId === project.id ? remoteSel.branch.branch : null} onSelect={(sel) => { setRemoteSel(sel); if (sel) { setPrSel(null); setMobileRun(true); } }} onConfigure={() => { setProjectTab("git"); setView("project-settings"); }} />}
               {project && (
                 <div className="workflow-search">
                   <div className="search-input">
@@ -1310,7 +1329,7 @@ function Workspace() {
             {prSel && project && prSel.projectId === project.id ? (
               <PullRequestReview selection={prSel} project={project} onClose={() => setPrSel(null)} />
             ) : remoteSel && remoteSel.projectId === project?.id ? (
-              <RemotePipelineView selection={remoteSel} onClose={() => setRemoteSel(null)} />
+              <RemotePipelineView selection={remoteSel} reloadSignal={remoteReload} onClose={() => setRemoteSel(null)} />
             ) : (
               <RunDetail
                 run={runnerStopped ? null : selectedRun}

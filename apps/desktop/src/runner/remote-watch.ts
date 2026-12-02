@@ -83,6 +83,18 @@ export class RemoteWatcher {
       this.timer = setTimeout(() => void this.loop(), this.opts.intervalMs);
   }
 
+  /**
+   * Checks every project now, for a person who asked. Forgets earlier failures so a project that was backing off is tried again,
+   * and waits for a pass already under way so the caller never sees data older than the click.
+   */
+  async refreshNow(): Promise<RemoteSnapshot> {
+    this.touch();
+    this.failures.clear();
+    for (let waited = 0; this.ticking && waited < 20_000; waited += 50) await new Promise((resolve) => setTimeout(resolve, 50));
+    await this.tick();
+    return this.snapshot();
+  }
+
   /** One pass over every due project. Exposed for tests. */
   async tick() {
     if (this.ticking) return;

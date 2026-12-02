@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { ArrowUpRight, ChevronDown, ChevronRight, GitBranch, Pencil, RefreshCw, RotateCcw, Search, Trash2 } from "lucide-react";
+import { ArrowUpRight, ChevronDown, ChevronRight, GitBranch, LoaderCircle, Pencil, RefreshCw, RotateCcw, Search, Trash2 } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -140,8 +140,10 @@ type BranchFilter = "all" | "with-pipeline" | "no-pipeline";
 const COLLAPSED_KEY = "act-dock.branch-pipelines-collapsed";
 const readCollapsed = () => { try { return localStorage.getItem(COLLAPSED_KEY) === "1"; } catch { return false; } };
 
-export function BranchPipelinePanel({ project, onConfigure, selected, onSelect }: {
+export function BranchPipelinePanel({ project, onConfigure, selected, onSelect, reloadSignal = 0 }: {
   project: Project; onConfigure: () => void; selected: string | null; onSelect: (selection: RemoteSelection | null) => void;
+  /** Changes when the person asks to reload everything; the branch list then refreshes without closing the open pipeline. */
+  reloadSignal?: number;
 }) {
   const [data, setData] = useState<BranchPipelines | null>(null);
   const [loading, setLoading] = useState(false);
@@ -154,6 +156,8 @@ export function BranchPipelinePanel({ project, onConfigure, selected, onSelect }
   const [actionBusy, setActionBusy] = useState(false);
   const [collapsed, setCollapsed] = useState(readCollapsed);
   const request = useRef(0);
+  const shown = useRef(false);
+  shown.current = data !== null;
   function toggle(next: boolean) {
     setCollapsed(next);
     try { localStorage.setItem(COLLAPSED_KEY, next ? "1" : "0"); } catch { /* the choice just won't persist */ }
@@ -175,6 +179,17 @@ export function BranchPipelinePanel({ project, onConfigure, selected, onSelect }
     setData(null); setError(""); setLoading(false); onSelect(null);
     return () => { request.current++; };
   }, [project.id]);
+
+  // Only a list that is already showing is refreshed: reloading must not start Git requests for projects nobody opened.
+  useEffect(() => {
+    if (!reloadSignal || !shown.current) return;
+    const current = ++request.current;
+    setLoading(true);
+    api("list_branch_pipelines", { projectId: project.id })
+      .then((result) => { if (current === request.current) { setData(result); setError(""); } })
+      .catch((e) => { if (current === request.current) setError(fail(e)); })
+      .finally(() => { if (current === request.current) setLoading(false); });
+  }, [reloadSignal]);
 
   const branches = data?.branches || [];
   const withPipelineCount = useMemo(() => branches.filter((b) => b.id).length, [branches]);
@@ -457,7 +472,35 @@ export function BranchPipelinePanel({ project, onConfigure, selected, onSelect }
   );
 }
 
-export function RemotePipelineView({ selection, onClose }: { selection: RemoteSelection; onClose: () => void }) {
+type PipelineJob = RemotePipelineDetail["jobs"][number];
+const jobState = (job: PipelineJob) => job.conclusion || job.status;
+const isRunningJob = (job: PipelineJob) => ["running", "in_progress"].includes(jobState(job));
+const isWaitingJob = (job: PipelineJob) => ["created", "pending", "queued", "waiting", "waiting_for_resource", "preparing", "scheduled", "requested"].includes(jobState(job));
+const isFinishedJob = (job: PipelineJob) => ["success", "canceled", "cancelled", "neutral"].includes(jobState(job));
+const WAITING_TEXT: Record<string, string> = {
+  waiting_for_resource: "Waiting for a resource to free up…", preparing: "Preparing the runner…", scheduled: "Scheduled to start later.",
+};
+/** How often a running pipeline's jobs and logs are re-read. */
+const LIVE_MS = 3000;
+
+/** A log that follows its end while new lines arrive, unless the reader has scrolled up to read. */
+function LogTail({ lines, live, tone = "plain" }: { lines: string[]; live?: boolean; tone?: "plain" | "error" }) {
+  const box = useRef<HTMLPreElement>(null);
+  const pinned = useRef(true);
+  useEffect(() => {
+    const el = box.current;
+    if (el && pinned.current) el.scrollTop = el.scrollHeight;
+  }, [lines]);
+  return (
+    <pre ref={box} onScroll={(e) => { const el = e.currentTarget; pinned.current = el.scrollHeight - el.scrollTop - el.clientHeight < 24; }}
+      className={`mono whitespace-pre-wrap break-words text-xs max-h-72 overflow-auto rounded border p-2 ${tone === "error" ? "border-destructive/40 bg-destructive/5" : "border-border/70 bg-muted/30"}`}
+      aria-live={live ? "off" : undefined}>
+      {lines.join("\n") || (live ? "Waiting for output…" : "The job log is empty.")}
+    </pre>
+  );
+}
+
+export function RemotePipelineView({ selection, onClose, reloadSignal = 0 }: { selection: RemoteSelection; onClose: () => void; reloadSignal?: number }) {
   const { projectId, provider, host, repository } = selection;
   // Reloading can find a newer pipeline for the same branch, so the branch shown is state, not the selection.
   const [branch, setBranch] = useState(selection.branch);
@@ -470,8 +513,12 @@ export function RemotePipelineView({ selection, onClose }: { selection: RemoteSe
   /** The job being retried, or "all" for every failed job. */
   const [retrying, setRetrying] = useState<number | "all" | null>(null);
   const [fullLog, setFullLog] = useState<Set<number>>(new Set());
+  /** Logs of jobs that are running (followed live) or that the person opened, by job id. */
+  const [logs, setLogs] = useState<Record<number, RemoteJobErrors | string>>({});
+  const [opened, setOpened] = useState<Set<number>>(new Set());
   const request = useRef(0);
   const shown = useRef("");
+  const latest = useRef({ load: (..._: [typeof selection.branch, boolean]) => Promise.resolve(), branch: selection.branch, errors: {} as Record<number, RemoteJobErrors | string> });
 
   /** `refresh` re-reads the branch's latest pipeline first (a rerun is a new pipeline), and keeps what is on screen until the new data arrives. */
   async function load(target: typeof branch, refresh: boolean) {
@@ -510,8 +557,9 @@ export function RemotePipelineView({ selection, onClose }: { selection: RemoteSe
     finally { if (!stale()) setLoading(false); }
   }
 
-  const isFailed = (job: RemotePipelineDetail["jobs"][number]) =>
-    ["failure", "failed", "timed_out", "startup_failure"].includes(job.conclusion || job.status);
+  const isFailed = (job: PipelineJob) => ["failure", "failed", "timed_out", "startup_failure"].includes(jobState(job));
+  latest.current = { load, branch, errors: jobErrors };
+  const live = !!detail?.jobs.some((job) => isRunningJob(job) || isWaitingJob(job));
   const failedJobs = detail?.jobs.filter(isFailed) ?? [];
 
   async function retry(jobId?: number) {
@@ -535,10 +583,53 @@ export function RemotePipelineView({ selection, onClose }: { selection: RemoteSe
 
   useEffect(() => {
     setBranch(selection.branch);
-    setFullLog(new Set());
+    setFullLog(new Set()); setLogs({}); setOpened(new Set());
     void load(selection.branch, false);
     return () => { request.current++; };
   }, [projectId, selection.branch.branch, selection.branch.id]);
+
+  useEffect(() => {
+    if (reloadSignal) void latest.current.load(latest.current.branch, true);
+  }, [reloadSignal]);
+
+  async function readLog(jobId: number) {
+    try { return [jobId, await api("get_branch_job_errors", { projectId, jobId })] as const; }
+    catch (e) { return [jobId, fail(e)] as const; }
+  }
+
+  async function openLog(jobId: number) {
+    setOpened((prev) => new Set(prev).add(jobId));
+    const [, log] = await readLog(jobId);
+    setLogs((prev) => ({ ...prev, [jobId]: log }));
+  }
+
+  // While anything is running or waiting, follow it: refresh the jobs, read the running jobs' logs, and
+  // pick up errors of jobs that just failed. When the last job settles, reload once so the header is right too.
+  useEffect(() => {
+    const pipelineId = branch.id;
+    if (!pipelineId || !live) return;
+    let stopped = false, busy = false;
+    const tick = async () => {
+      if (busy) return;
+      busy = true;
+      try {
+        const result = await api("get_branch_pipeline_detail", { projectId, pipelineId });
+        if (stopped) return;
+        setDetail(result);
+        const running = result.jobs.filter(isRunningJob).slice(0, 4);
+        const fresh = result.jobs.filter((job) => ["failure", "failed", "timed_out", "startup_failure"].includes(jobState(job)) && !latest.current.errors[job.id]).slice(0, 5);
+        const [followed, failed] = await Promise.all([Promise.all(running.map((j) => readLog(j.id))), Promise.all(fresh.map((j) => readLog(j.id)))]);
+        if (stopped) return;
+        if (followed.length) setLogs((prev) => ({ ...prev, ...Object.fromEntries(followed) }));
+        if (failed.length) setJobErrors((prev) => ({ ...prev, ...Object.fromEntries(failed) }));
+        if (!result.jobs.some((job) => isRunningJob(job) || isWaitingJob(job))) void latest.current.load(latest.current.branch, true);
+      } catch { /* the next tick tries again; the last data stays on screen */ }
+      finally { busy = false; }
+    };
+    void tick();
+    const timer = setInterval(() => void tick(), LIVE_MS);
+    return () => { stopped = true; clearInterval(timer); };
+  }, [live, branch.id, projectId]);
 
   return (
     <section className="run-pane">
@@ -582,6 +673,11 @@ export function RemotePipelineView({ selection, onClose }: { selection: RemoteSe
           </div>
         )}
 
+        {live && !loading && (
+          <p className="field-help flex items-center gap-1.5" role="status">
+            <span className="size-1.5 rounded-full bg-emerald-500 animate-pulse" /> Live · following this pipeline
+          </p>
+        )}
         {loading && <p className="field-help" role="status">{detail ? "Reloading jobs and errors…" : "Loading jobs and errors…"}</p>}
         {!loading && !error && checked && (
           <p className="field-help" role="status">
@@ -611,6 +707,21 @@ export function RemotePipelineView({ selection, onClose }: { selection: RemoteSe
                   <span>{step.number}. {step.name}</span><span>{step.conclusion || step.status}</span>
                 </div>
               ))}
+              {isWaitingJob(job) && (
+                <p className="field-help flex items-center gap-1.5"><LoaderCircle className="size-3 animate-spin" />{WAITING_TEXT[jobState(job)] ?? "Waiting to start…"} The log appears here as soon as it runs.</p>
+              )}
+              {isRunningJob(job) && (typeof logs[job.id] === "string"
+                ? <p className="field-help">{logs[job.id] as string} Steps above update live.</p>
+                : <div className="space-y-1">
+                    <p className="field-help flex items-center gap-1.5"><span className="size-1.5 rounded-full bg-emerald-500 animate-pulse" />Live log</p>
+                    <LogTail live lines={(logs[job.id] as RemoteJobErrors | undefined)?.log ?? []} />
+                  </div>)}
+              {isFinishedJob(job) && (
+                opened.has(job.id)
+                  ? (typeof logs[job.id] === "string" ? <p className="field-help">{logs[job.id] as string}</p>
+                    : logs[job.id] ? <LogTail lines={(logs[job.id] as RemoteJobErrors).log} /> : <p className="field-help"><LoaderCircle className="size-3 animate-spin inline" /> Loading the log…</p>)
+                  : <Button size="sm" variant="ghost" className="h-6 px-2 text-xs" onClick={() => void openLog(job.id)}>View log</Button>
+              )}
               {typeof excerpt === "string" && <p className="field-help">{excerpt}</p>}
               {excerpt && typeof excerpt === "object" && (
                 <div className="space-y-1">

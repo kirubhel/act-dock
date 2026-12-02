@@ -154,3 +154,20 @@ test("a rate-limit response pauses that host and raises GIT_RATE_LIMITED", async
   await expect(json("https://gitlab.com/api/v4/x", { "PRIVATE-TOKEN": "t" })).rejects.toMatchObject({ code: "GIT_API_ERROR" });
   expect(rateLimitedUntil("https://gitlab.com/api/v4")).toBe(0);
 });
+
+test("refreshNow retries a project that was backing off and returns fresh data", async () => {
+  let fail = true;
+  const watcher = new RemoteWatcher(() => [project("a")], async () => fail
+    ? { api: "x", error: { code: "GIT_API_ERROR", message: "down" } }
+    : { api: "x", pullRequests: prs(3) }, { intervalMs: 60_000 });
+  await watcher.tick();
+  expect(watcher.snapshot().projects.a.error?.code).toBe("GIT_API_ERROR");
+  // Still backing off: an ordinary pass skips it.
+  fail = false;
+  await watcher.tick();
+  expect(watcher.snapshot().projects.a.pullRequests).toBeUndefined();
+  const snapshot = await watcher.refreshNow();
+  expect(snapshot.projects.a.pullRequests?.pullRequests).toHaveLength(3);
+  expect(snapshot.projects.a.error).toBeUndefined();
+  watcher.stop();
+});

@@ -673,6 +673,7 @@ export const methods = {
     dryRun: z.boolean().default(true),
   }),
   get_remote_snapshot: z.object({ since: z.number().int().min(0).default(0), waitMs: z.number().int().min(0).max(10000).default(0) }).default({ since: 0, waitMs: 0 }),
+  refresh_remote: z.object({}).default({}),
   get_pull_request: z.object({ projectId: z.string(), number: z.number().int().positive() }),
   submit_pull_request_review: z.object({
     projectId: z.string(),
@@ -842,6 +843,7 @@ export type Results = Omit<ExecutionResults, "patch_settings"> & {
   retry_branch_jobs: { ok: boolean };
   list_pull_requests: PullRequestList;
   get_remote_snapshot: RemoteSnapshot;
+  refresh_remote: RemoteSnapshot;
   collect_activity: ActivityReport;
   get_report_template: ReportTemplate;
   put_report_template: ReportTemplate;
@@ -1015,6 +1017,10 @@ const aiRemovalSchema = z.object({
   removed: z.array(z.string()),
   failed: z.array(z.object({ id: z.string(), message: z.string() })),
 });
+const remoteSnapshotSchema = z.object({
+  version: z.number().int().min(0),
+  projects: z.record(z.string(), remoteProjectStateSchema),
+});
 export const responses = {
   ...executionResponses,
   get_execution_config: z.object({
@@ -1116,10 +1122,8 @@ export const responses = {
   remove_ai_items: aiRemovalSchema,
   repair_ai_links: aiRemovalSchema,
   install_ai_skills: aiRemovalSchema,
-  get_remote_snapshot: z.object({
-    version: z.number().int().min(0),
-    projects: z.record(z.string(), remoteProjectStateSchema),
-  }),
+  get_remote_snapshot: remoteSnapshotSchema,
+  refresh_remote: remoteSnapshotSchema,
   get_pull_request: pullRequestSummarySchema.extend({
     provider: gitProviderSchema, repository: z.string(), host: z.string().optional(), body: z.string(),
     files: z.array(z.object({

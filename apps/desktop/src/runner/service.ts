@@ -577,6 +577,9 @@ export async function serve() {
         const p = methods.get_remote_snapshot.parse(raw);
         return remoteWatcher.wait(p.since, p.waitMs);
       }
+      case "refresh_remote":
+        methods.refresh_remote.parse(raw);
+        return remoteWatcher.refreshNow();
       case "get_pull_request": {
         const p = methods.get_pull_request.parse(raw);
         return getPullRequest(store, store.project(p.projectId), p.number);
