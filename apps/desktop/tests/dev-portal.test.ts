@@ -7,7 +7,7 @@ import {
   normalizePortalUrl, getDevPortalConfig, putDevPortalConfig, checkDevPortalConnection,
   listDevPortalProjects, createDevPortalProject, linkDevPortalProject, unlinkDevPortalProject,
   listDevPortalUsers, listDevPortalRoles, listDevPortalMembers, addDevPortalMember,
-  createDevPortalIssue,
+  createDevPortalIssue, listDevPortalTasks, publishDevPortalProject,
 } from "../src/runner/dev-portal";
 import { listMembers } from "../src/runner/team-members";
 
@@ -253,5 +253,77 @@ test("an unavailable roles endpoint explains why member assignment is blocked", 
     putDevPortalConfig(store, { baseUrl: "https://portal.example.com/api/v1", token: "mdp_test" });
     globalThis.fetch = (async () => new Response(null, { status: 404 })) as unknown as typeof fetch;
     await expect(listDevPortalRoles(store)).rejects.toThrow("roles endpoint");
+  });
+});
+
+test("tasks come from the portal's issue list, for every project or one", async () => {
+  await withStore(async (store) => {
+    putDevPortalConfig(store, { baseUrl: "https://portal.example.com/api/v1", token: "mdp_test" });
+    const urls: string[] = [];
+    globalThis.fetch = (async (url: string | URL | Request) => {
+      urls.push(String(url));
+      return ok([
+        { id: "t1", issueKey: "ERP-1", projectId: "p1", projectName: "ERP", title: "Fix login", status: "InProgress", priority: "High", type: "Bug",
+          assignedTo: "u1", assignedToName: "Sara", assignedToEmail: "sara@example.com", dueDate: "2026-12-10T00:00:00Z", createdAt: "2026-12-01T00:00:00Z", commentCount: 2 },
+        { id: "t2", projectId: "p2", title: "Write docs", status: "Closed" },
+      ]);
+    }) as unknown as typeof fetch;
+    const all = await listDevPortalTasks(store);
+    expect(urls[0]).toBe("https://portal.example.com/api/v1/issues");
+    expect(all[0]).toMatchObject({ id: "t1", key: "ERP-1", projectId: "p1", projectName: "ERP", status: "InProgress", assigneeName: "Sara", commentCount: 2 });
+    expect(all[1]).toEqual({ id: "t2", title: "Write docs", status: "Closed", projectId: "p2" });
+    await listDevPortalTasks(store, "p 1");
+    expect(urls[1]).toBe("https://portal.example.com/api/v1/issues?projectId=p%201");
+    globalThis.fetch = (async () => ok([{ id: "t3", title: "No project", status: "ToDo" }])) as unknown as typeof fetch;
+    await expect(listDevPortalTasks(store)).rejects.toThrow("project ID");
+  });
+});
+
+test("a local project is created in the portal under its own name and linked in one step", async () => {
+  await withStore(async (store) => {
+    putDevPortalConfig(store, { baseUrl: "https://portal.example.com/api/v1", token: "mdp_test" });
+    const created: unknown[] = [];
+    let projects = [{ id: "other", name: "Other" }];
+    globalThis.fetch = (async (_url: string | URL | Request, init?: RequestInit) => {
+      if (init?.method === "POST") { created.push(JSON.parse(String(init.body))); projects = [...projects, { id: "new-id", name: "Local" }]; return Response.json({ success: true, data: "new-id" }, { status: 201 }); }
+      return ok(projects);
+    }) as unknown as typeof fetch;
+    const linked = await publishDevPortalProject(store, "local");
+    expect(created).toEqual([{ name: "Local" }]);
+    expect(linked).toMatchObject({ id: "local", devPortalProjectId: "new-id", devPortalBaseUrl: "https://portal.example.com/api/v1" });
+    await expect(publishDevPortalProject(store, "local")).rejects.toThrow("already linked");
+  });
+});
+
+test("publishing refuses a name the portal already has, so no duplicate project is created", async () => {
+  await withStore(async (store) => {
+    putDevPortalConfig(store, { baseUrl: "https://portal.example.com/api/v1", token: "mdp_test" });
+    let posted = false;
+    globalThis.fetch = (async (_url: string | URL | Request, init?: RequestInit) => {
+      if (init?.method === "POST") posted = true;
+      return ok([{ id: "x", name: "local" }]);
+    }) as unknown as typeof fetch;
+    await expect(publishDevPortalProject(store, "local")).rejects.toThrow("Link this folder");
+    expect(posted).toBe(false);
+  });
+});
+
+test("members can be listed and added by portal project ID without a local link", async () => {
+  await withStore(async (store) => {
+    putDevPortalConfig(store, { baseUrl: "https://portal.example.com/api/v1", token: "mdp_test" });
+    const calls: { url: string; method?: string; body?: unknown }[] = [];
+    let members: unknown[] = [];
+    globalThis.fetch = (async (url: string | URL | Request, init?: RequestInit) => {
+      const u = String(url);
+      calls.push({ url: u, method: init?.method, body: init?.body ? JSON.parse(String(init.body)) : undefined });
+      if (init?.method === "POST") { members = [{ userId: "u1", userName: "Sara", roleName: "Developer" }]; return ok(true); }
+      if (u.includes("/users")) return ok([{ id: "u1", name: "Sara", email: "sara@example.com" }], { hasNextPage: false });
+      if (u.includes("/roles")) return ok([{ id: "r1", name: "Developer" }]);
+      return ok(members);
+    }) as unknown as typeof fetch;
+    const after = await addDevPortalMember(store, { remoteId: "remote-9" }, "u1", "r1");
+    expect(after).toEqual([{ userId: "u1", name: "Sara", roleName: "Developer" }]);
+    expect(calls.find((c) => c.method === "POST")).toMatchObject({ url: "https://portal.example.com/api/v1/projects/remote-9/members", body: { userId: "u1", roleId: "r1" } });
+    expect(listMembers(store, { projectId: "local" }).members).toEqual([]);
   });
 });

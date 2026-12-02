@@ -1372,6 +1372,7 @@ function Workspace() {
               baseUrl={portalConfig.tokenConfigured ? portalConfig.baseUrl : undefined}
               loading={portalLoading} error={portalError} onSelect={setSelectedPortal}
               onOpenLocal={selectProject} onRefresh={() => void refreshPortalProjects()}
+              onProjectLinked={(linked) => setProjects((previous) => previous.map((item) => (item.id === linked.id ? linked : item)))}
               onOpenSettings={() => { setSettingsTab("general"); setView("settings"); }} />
           </ScrollArea>
         )}

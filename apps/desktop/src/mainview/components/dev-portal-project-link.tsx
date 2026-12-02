@@ -41,6 +41,9 @@ export function DevPortalProjectLink({ project, onSaved }: { project: Project; o
         onClick={() => void run(() => api("link_dev_portal_project", { projectId: project.id, remoteId: selected }), "Dev Portal project linked")}>
         {project.devPortalProjectId ? "Change link" : "Link project"}
       </Button>
+      {!project.devPortalProjectId && baseUrl && <Button size="sm" variant="outline" disabled={busy}
+        title={`Creates a Dev Portal project named "${project.name}" and links this folder to it`}
+        onClick={() => void run(() => api("publish_dev_portal_project", { projectId: project.id }), "Created in Dev Portal and linked")}>Create in Dev Portal</Button>}
       {project.devPortalProjectId && <Button size="sm" variant="outline" disabled={busy}
         onClick={() => void run(() => api("unlink_dev_portal_project", { projectId: project.id }), "Dev Portal project unlinked")}>Unlink</Button>}
     </div>

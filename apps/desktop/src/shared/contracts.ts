@@ -208,6 +208,12 @@ export const devPortalProjectSchema = z.object({ id: z.string(), name: z.string(
 export const devPortalUserSchema = z.object({ id: z.string(), name: z.string(), email: z.string().optional() });
 export const devPortalRoleSchema = z.object({ id: z.string(), name: z.string() });
 export const devPortalMemberSchema = z.object({ userId: z.string(), name: z.string(), email: z.string().optional(), roleName: z.string().optional() });
+export const devPortalTaskSchema = z.object({
+  id: z.string(), key: z.string().optional(), title: z.string(), status: z.string(), priority: z.string().optional(), type: z.string().optional(),
+  projectId: z.string(), projectName: z.string().optional(),
+  assigneeId: z.string().optional(), assigneeName: z.string().optional(), assigneeEmail: z.string().optional(),
+  dueDate: z.string().optional(), createdAt: z.string().optional(), updatedAt: z.string().optional(), commentCount: z.number().optional(),
+});
 export const devPortalIssueSchema = z.object({ id: z.string(), key: z.string().optional(), url: z.string().optional() });
 export type DevPortalConfig = z.infer<typeof devPortalConfigSchema>;
 export type DevPortalProject = z.infer<typeof devPortalProjectSchema>;
@@ -215,6 +221,7 @@ export type DevPortalUser = z.infer<typeof devPortalUserSchema>;
 export type DevPortalRole = z.infer<typeof devPortalRoleSchema>;
 export type DevPortalMember = z.infer<typeof devPortalMemberSchema>;
 export type DevPortalIssue = z.infer<typeof devPortalIssueSchema>;
+export type DevPortalTask = z.infer<typeof devPortalTaskSchema>;
 export const jiraConfigSchema = z.object({
   site: z.string().optional(),
   email: z.string().optional(),
@@ -532,6 +539,7 @@ const reportRange = z.object({
   projectIds: z.array(z.string()).max(500).optional(),
 });
 const id = z.object({ runId: z.string().min(1) });
+const onePortalTarget = (v: { projectId?: string; remoteId?: string }) => (v.projectId === undefined) !== (v.remoteId === undefined);
 export const methods = {
   list_projects: z.object({}),
   browse_folders: z.object({
@@ -596,8 +604,10 @@ export const methods = {
   unlink_dev_portal_project: z.object({ projectId: z.string() }),
   list_dev_portal_users: z.object({}).optional(),
   list_dev_portal_roles: z.object({}).optional(),
-  list_dev_portal_members: z.object({ projectId: z.string() }),
-  add_dev_portal_member: z.object({ projectId: z.string(), userId: z.string().min(1), roleId: z.string().min(1) }),
+  list_dev_portal_members: z.object({ projectId: z.string().optional(), remoteId: z.string().min(1).optional() }).refine(onePortalTarget, "Choose a local project or a Dev Portal project."),
+  add_dev_portal_member: z.object({ projectId: z.string().optional(), remoteId: z.string().min(1).optional(), userId: z.string().min(1), roleId: z.string().min(1) }).refine(onePortalTarget, "Choose a local project or a Dev Portal project."),
+  list_dev_portal_tasks: z.object({ remoteId: z.string().min(1).optional() }).default({}),
+  publish_dev_portal_project: z.object({ projectId: z.string() }),
   create_dev_portal_issue: z.object({
     projectId: z.string(), title: z.string().trim().min(1).max(255), description: z.string().max(10000).optional(),
     priority: z.string().trim().min(1).max(40), type: z.string().trim().min(1).max(40), assignedTo: z.string().optional(),
@@ -822,6 +832,8 @@ export type Results = Omit<ExecutionResults, "patch_settings"> & {
   list_dev_portal_members: DevPortalMember[];
   add_dev_portal_member: DevPortalMember[];
   create_dev_portal_issue: DevPortalIssue;
+  list_dev_portal_tasks: DevPortalTask[];
+  publish_dev_portal_project: Project;
   add_member: MemberList;
   remove_member: MemberList;
   search_jira_users: JiraUser[];
@@ -1071,6 +1083,8 @@ export const responses = {
   list_dev_portal_members: z.array(devPortalMemberSchema),
   add_dev_portal_member: z.array(devPortalMemberSchema),
   create_dev_portal_issue: devPortalIssueSchema,
+  list_dev_portal_tasks: z.array(devPortalTaskSchema),
+  publish_dev_portal_project: projectSchema,
   add_member: z.object({ members: z.array(memberSchema), category: z.string().optional() }),
   remove_member: z.object({ members: z.array(memberSchema), category: z.string().optional() }),
   search_jira_users: z.array(jiraUserSchema),

@@ -44,7 +44,7 @@ import { addMember, listMembers, removeMember } from "./team-members";
 import {
   addDevPortalMember, checkDevPortalConnection, createDevPortalIssue, createDevPortalProject, deleteDevPortalConfig,
   getDevPortalConfig, linkDevPortalProject, listDevPortalMembers, listDevPortalProjects,
-  listDevPortalRoles, listDevPortalUsers, putDevPortalConfig, unlinkDevPortalProject,
+  listDevPortalRoles, listDevPortalTasks, listDevPortalUsers, publishDevPortalProject, putDevPortalConfig, unlinkDevPortalProject,
 } from "./dev-portal";
 import { setLogin } from "./login";
 import { listenLocal } from "./transport";
@@ -471,12 +471,18 @@ export async function serve() {
         return listDevPortalUsers(store);
       case "list_dev_portal_roles":
         return listDevPortalRoles(store);
-      case "list_dev_portal_members":
-        return listDevPortalMembers(store, methods.list_dev_portal_members.parse(raw).projectId);
+      case "list_dev_portal_members": {
+        const p = methods.list_dev_portal_members.parse(raw);
+        return listDevPortalMembers(store, p.projectId ?? { remoteId: p.remoteId! });
+      }
       case "add_dev_portal_member": {
         const p = methods.add_dev_portal_member.parse(raw);
-        return addDevPortalMember(store, p.projectId, p.userId, p.roleId);
+        return addDevPortalMember(store, p.projectId ?? { remoteId: p.remoteId! }, p.userId, p.roleId);
       }
+      case "list_dev_portal_tasks":
+        return listDevPortalTasks(store, methods.list_dev_portal_tasks.parse(raw).remoteId);
+      case "publish_dev_portal_project":
+        return publishDevPortalProject(store, methods.publish_dev_portal_project.parse(raw).projectId);
       case "create_dev_portal_issue": {
         const p = methods.create_dev_portal_issue.parse(raw);
         return createDevPortalIssue(store, p.projectId, p);

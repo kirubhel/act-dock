@@ -10,6 +10,14 @@ export type PortalUser = { id: string; name: string; email?: string };
 export type PortalRole = { id: string; name: string };
 export type PortalMember = { userId: string; name: string; email?: string; roleName?: string };
 export type PortalIssue = { id: string; key?: string; url?: string };
+/** One task as the portal lists it. `status` is the portal's own word (ToDo, InProgress, Closed…), kept as it came. */
+export type PortalTask = {
+  id: string; key?: string; title: string; status: string; priority?: string; type?: string;
+  projectId: string; projectName?: string; assigneeId?: string; assigneeName?: string; assigneeEmail?: string;
+  dueDate?: string; createdAt?: string; updatedAt?: string; commentCount?: number;
+};
+/** Which Dev Portal project a member call is about: a linked local folder, or the portal project itself. */
+export type MemberTarget = string | { remoteId: string };
 const CONFIG_KEY = "dev-portal-config";
 
 export function normalizePortalUrl(input: string): string {
@@ -50,7 +58,7 @@ export function deleteDevPortalConfig(store: Store): null {
   return null;
 }
 
-async function portalResponse(store: Store, path: string, init: { method?: "GET" | "POST"; body?: unknown } = {}): Promise<{ data: unknown; meta?: unknown }> {
+async function portalResponse(store: Store, path: string, init: { method?: "GET" | "POST"; body?: unknown; maxBytes?: number } = {}): Promise<{ data: unknown; meta?: unknown }> {
   const c = stored(store), token = c && decryptToken(store, c);
   if (!c || !token) throw new AppError("PORTAL_NOT_CONFIGURED", "Connect Dev Portal in General settings first.");
   let response: Response;
@@ -77,7 +85,7 @@ async function portalResponse(store: Store, path: string, init: { method?: "GET"
       const { done, value } = await reader.read();
       if (done) break;
       bytes += value.byteLength;
-      if (bytes > 1_048_576) {
+      if (bytes > (init.maxBytes ?? 1_048_576)) {
         await reader.cancel().catch(() => {});
         throw new AppError("PORTAL_RESPONSE_TOO_LARGE", "Dev Portal returned too much data.");
       }
@@ -192,9 +200,18 @@ export async function listDevPortalRoles(store: Store): Promise<PortalRole[]> {
   }
   return roles;
 }
-export async function listDevPortalMembers(store: Store, projectId: string): Promise<PortalMember[]> {
-  const project = linkedProject(store, projectId);
-  const path = `/projects/${encodeURIComponent(project.devPortalProjectId)}/members`;
+/** Resolves a member call to a portal project ID. A local folder must still be linked to the connection in use; a portal ID is used as given. */
+function resolveTarget(store: Store, target: MemberTarget): { remoteId: string; local?: Project & { devPortalProjectId: string }; verify: () => void } {
+  if (typeof target !== "string") {
+    if (!stored(store)) throw new AppError("PORTAL_NOT_CONFIGURED", "Connect Dev Portal in General settings first.");
+    return { remoteId: target.remoteId, verify: () => {} };
+  }
+  const local = linkedProject(store, target);
+  return { remoteId: local.devPortalProjectId, local, verify: () => assertLinkUnchanged(store, local) };
+}
+export async function listDevPortalMembers(store: Store, target: MemberTarget): Promise<PortalMember[]> {
+  const { remoteId } = resolveTarget(store, target);
+  const path = `/projects/${encodeURIComponent(remoteId)}/members`;
   const members: PortalMember[] = [];
   for (let page = 1; page <= 100; page++) {
     const response = await portalResponse(store, page === 1 ? path : `${path}?page=${page}&pageSize=20`);
@@ -208,24 +225,62 @@ export async function listDevPortalMembers(store: Store, projectId: string): Pro
   }
   return members;
 }
-export async function addDevPortalMember(store: Store, projectId: string, userId: string, roleId: string): Promise<PortalMember[]> {
-  const project = linkedProject(store, projectId);
+export async function addDevPortalMember(store: Store, target: MemberTarget, userId: string, roleId: string): Promise<PortalMember[]> {
+  const { remoteId, local, verify } = resolveTarget(store, target);
   const [users, roles] = await Promise.all([listDevPortalUsers(store), listDevPortalRoles(store)]);
   const user = users.find((u) => u.id === userId);
   if (!user) throw new AppError("PORTAL_USER_MISSING", "Select a Dev Portal user from the list.");
   const role = roles.find((r) => r.id === roleId);
   if (!role) throw new AppError("PORTAL_ROLE_MISSING", "Select a Dev Portal role from the list.");
-  const before = await listDevPortalMembers(store, projectId);
+  const before = await listDevPortalMembers(store, target);
   if (before.some((m) => m.userId === userId)) throw new AppError("PORTAL_CONFLICT", "This user is already a project member.");
-  assertLinkUnchanged(store, project);
-  await portalRequest(store, `/projects/${encodeURIComponent(project.devPortalProjectId)}/members`, {
+  verify();
+  await portalRequest(store, `/projects/${encodeURIComponent(remoteId)}/members`, {
     method: "POST", body: { userId, roleId },
   });
-  if (user.email && !listMembers(store, { projectId }).members.some((m) => m.email === user.email))
-    addMember(store, { projectId }, user.name, user.email);
-  return listDevPortalMembers(store, projectId).catch(() => [...before, {
+  // The local report identity is only kept for a linked folder; a portal-only project has no local team.
+  if (local && user.email && !listMembers(store, { projectId: local.id }).members.some((m) => m.email === user.email))
+    addMember(store, { projectId: local.id }, user.name, user.email);
+  return listDevPortalMembers(store, target).catch(() => [...before, {
     userId: user.id, name: user.name, ...(user.email ? { email: user.email } : {}), roleName: role.name,
   }]);
+}
+/**
+ * Tasks across every project this token can see, or one portal project. The portal returns them unpaged, so a
+ * generous size cap is allowed. Statuses are not interpreted here: the portal's own words reach the caller.
+ */
+export async function listDevPortalTasks(store: Store, remoteId?: string): Promise<PortalTask[]> {
+  const query = remoteId ? `?projectId=${encodeURIComponent(remoteId)}` : "";
+  const response = await portalResponse(store, `/issues${query}`, { maxBytes: 16 * 1024 * 1024 });
+  return records(response.data).map((i) => ({
+    id: requiredString(i.id, "task ID"),
+    title: requiredString(i.title, "task title"),
+    status: requiredString(i.status, "task status"),
+    projectId: requiredString(i.projectId, "task project ID"),
+    ...(optionalString(i.issueKey ?? i.key) ? { key: optionalString(i.issueKey ?? i.key) } : {}),
+    ...(optionalString(i.priority) ? { priority: optionalString(i.priority) } : {}),
+    ...(optionalString(i.type) ? { type: optionalString(i.type) } : {}),
+    ...(optionalString(i.projectName) ? { projectName: optionalString(i.projectName) } : {}),
+    ...(optionalString(i.assignedTo) ? { assigneeId: optionalString(i.assignedTo) } : {}),
+    ...(optionalString(i.assignedToName) ? { assigneeName: optionalString(i.assignedToName) } : {}),
+    ...(optionalString(i.assignedToEmail) ? { assigneeEmail: optionalString(i.assignedToEmail) } : {}),
+    ...(optionalString(i.dueDate) ? { dueDate: optionalString(i.dueDate) } : {}),
+    ...(optionalString(i.createdAt) ? { createdAt: optionalString(i.createdAt) } : {}),
+    ...(optionalString(i.updatedAt) ? { updatedAt: optionalString(i.updatedAt) } : {}),
+    ...(typeof i.commentCount === "number" ? { commentCount: i.commentCount } : {}),
+  }));
+}
+/** Creates a portal project named after a local folder and links the folder to it, so the two stay together. */
+export async function publishDevPortalProject(store: Store, projectId: string): Promise<Project> {
+  const local = store.project(projectId);
+  if (local.devPortalProjectId && local.devPortalBaseUrl === stored(store)?.baseUrl)
+    throw new AppError("PORTAL_ALREADY_LINKED", `${local.name} is already linked to a Dev Portal project.`);
+  const name = local.name.trim().slice(0, 63);
+  const existing = (await listDevPortalProjects(store)).find((p) => p.name.trim().toLowerCase() === name.toLowerCase());
+  if (existing)
+    throw new AppError("PORTAL_PROJECT_EXISTS", `Dev Portal already has a project named "${existing.name}". Link this folder to it instead of creating another.`);
+  const created = await createDevPortalProject(store, name);
+  return linkDevPortalProject(store, projectId, created.id);
 }
 export async function createDevPortalIssue(store: Store, projectId: string, input: {
   title: string; description?: string; priority: string; type: string; assignedTo?: string;
