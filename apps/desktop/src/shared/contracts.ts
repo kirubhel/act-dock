@@ -247,7 +247,8 @@ export type RemotePipelineJob = {
 export type RemotePipelineDetail = {
   jobs: RemotePipelineJob[];
 };
-export type RemoteJobErrors = { lines: string[]; truncated: boolean };
+/** `lines` are the error lines; `log` is the tail of the whole job log, as shown on the Git provider. */
+export type RemoteJobErrors = { lines: string[]; log: string[]; truncated: boolean };
 export type PipelineState = "running" | "success" | "failed" | "other";
 export type LatestPipeline = { id: number; branch: string; state: PipelineState; url?: string; updatedAt?: string };
 export type LatestPipelines = { provider: GitProvider; repository: string; host?: string; pipelines: LatestPipeline[] };
@@ -592,6 +593,7 @@ export const methods = {
   rename_branch: z.object({ projectId: z.string(), oldBranch: z.string().trim().min(1), newBranch: z.string().trim().min(1) }),
   get_branch_pipeline_detail: z.object({ projectId: z.string(), pipelineId: z.number().int().positive() }),
   get_branch_job_errors: z.object({ projectId: z.string(), jobId: z.number().int().positive() }),
+  retry_branch_jobs: z.object({ projectId: z.string(), pipelineId: z.number().int().positive(), jobId: z.number().int().positive().optional() }),
   list_pull_requests: z.object({ projectId: z.string() }),
   collect_activity: reportRange.extend({ fetch: z.boolean().default(true) }),
   get_report_template: z.object({}).default({}),
@@ -773,6 +775,7 @@ export type Results = Omit<ExecutionResults, "patch_settings"> & {
   rename_branch: { ok: boolean; oldBranch: string; newBranch: string };
   get_branch_pipeline_detail: RemotePipelineDetail;
   get_branch_job_errors: RemoteJobErrors;
+  retry_branch_jobs: { ok: boolean };
   list_pull_requests: PullRequestList;
   get_remote_snapshot: RemoteSnapshot;
   collect_activity: ActivityReport;
@@ -1007,7 +1010,8 @@ export const responses = {
       steps: z.array(z.object({ number: z.number().int(), name: z.string(), status: z.string(), conclusion: z.string().optional() })),
     })),
   }),
-  get_branch_job_errors: z.object({ lines: z.array(z.string()), truncated: z.boolean() }),
+  get_branch_job_errors: z.object({ lines: z.array(z.string()), log: z.array(z.string()), truncated: z.boolean() }),
+  retry_branch_jobs: z.object({ ok: z.boolean() }),
   list_pull_requests: pullRequestListSchema,
   collect_activity: activityReportSchema,
   get_report_template: reportTemplateSchema,

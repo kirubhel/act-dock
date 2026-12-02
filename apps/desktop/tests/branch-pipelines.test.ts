@@ -7,7 +7,7 @@ import { Store } from "../src/runner/store";
 import {
   deleteProjectGitAccess, fetchBranchPipelines, fetchBranchPipelineDetail, fetchBranchJobErrors, listBranchPipelines,
   listProjectGitAccess, fetchLatestPipelines, pipelineState, normalizeHost, parseRemote, putCategoryGitAccess, putProjectGitAccess,
-  executeDeleteBranch, executeRenameBranch, isValidBranchName,
+  executeDeleteBranch, executeRenameBranch, executeRetryJobs, isValidBranchName,
 } from "../src/runner/branch-pipelines";
 
 const originalFetch = globalThis.fetch;
@@ -218,4 +218,34 @@ test("GitHub and GitLab executeRenameBranch sends correct request", async () => 
   expect(glRequests[0].method).toBe("POST");
   expect(glRequests[1].url).toBe("https://gitlab.com/api/v4/projects/group%2Frepo/repository/branches/feature%2Fold");
   expect(glRequests[1].method).toBe("DELETE");
+});
+
+test("job errors include the cleaned log tail alongside the error lines", async () => {
+  const remote = parseRemote("git@gitlab.com:group/repo.git");
+  globalThis.fetch = (async () => new Response(
+    "section_start:1:step_script\r\u001b[0K$ npm test\nok\nERROR: command failed\nsection_end:2:step_script\r\u001b[0K\n", { status: 200 })) as unknown as typeof fetch;
+  const errors = await fetchBranchJobErrors(remote, "token", 12);
+  expect(errors.lines).toEqual(["ERROR: command failed"]);
+  expect(errors.log).toEqual(["$ npm test", "ok", "ERROR: command failed", "", ""]);
+  expect(errors.log.join("\n")).not.toContain("section_");
+});
+
+test("GitHub and GitLab executeRetryJobs target one job or every failed job", async () => {
+  const calls: { url: string; method?: string }[] = [];
+  globalThis.fetch = (async (url: string | URL | Request, init?: RequestInit) => {
+    calls.push({ url: String(url), method: init?.method });
+    return new Response(null, { status: 201 });
+  }) as typeof fetch;
+  const gh = parseRemote("https://github.com/team/repo.git");
+  await executeRetryJobs(gh, "t", 42, 9);
+  await executeRetryJobs(gh, "t", 42);
+  const gl = parseRemote("git@gitlab.com:group/repo.git");
+  await executeRetryJobs(gl, "t", 7, 12);
+  await executeRetryJobs(gl, "t", 7);
+  expect(calls.map((c) => `${c.method} ${c.url}`)).toEqual([
+    "POST https://api.github.com/repos/team/repo/actions/jobs/9/rerun",
+    "POST https://api.github.com/repos/team/repo/actions/runs/42/rerun-failed-jobs",
+    "POST https://gitlab.com/api/v4/projects/group%2Frepo/jobs/12/retry",
+    "POST https://gitlab.com/api/v4/projects/group%2Frepo/pipelines/7/retry",
+  ]);
 });

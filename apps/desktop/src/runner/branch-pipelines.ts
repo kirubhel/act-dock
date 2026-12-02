@@ -369,11 +369,18 @@ export async function fetchBranchPipelineDetail(
   })) };
 }
 
+const LOG_TAIL_LINES = 400;
+
 function errorLines(raw: string, truncated: boolean): RemoteJobErrors {
-  const lines = raw.replace(/\x1b\[[0-9;]*[A-Za-z]/g, "")
+  const lines = raw.replace(/\x1b\[[0-9;]*[A-Za-z]/g, "").replace(/section_(?:start|end):\d+:\S*\r?/g, "")
     .split(/\r?\n/).map((line) => line.replace(/[\x00-\x08\x0b-\x1f\x7f]/g, "").trimEnd());
   const matching = lines.filter((line) => /##\[error\]|\b(error|fatal|exception|failed|failure)\b/i.test(line));
-  return { lines: (matching.length ? matching.slice(-20) : lines.slice(-20)).map((line) => line.slice(0, 2000)), truncated };
+  const clip = (line: string) => line.slice(0, 2000);
+  return {
+    lines: (matching.length ? matching.slice(-20) : lines.slice(-20)).map(clip),
+    log: lines.slice(-LOG_TAIL_LINES).map(clip),
+    truncated,
+  };
 }
 
 async function readTail(response: Response): Promise<RemoteJobErrors> {
@@ -421,6 +428,28 @@ export async function fetchBranchJobErrors(
   if (signed.protocol !== "https:" || !allowed || signed.username || signed.password)
     throw new AppError("GIT_LOG_UNAVAILABLE", "The job log download location was not recognized. Open it in GitHub.");
   return readTail(await fetch(signed, { redirect: "error", signal: AbortSignal.timeout(12000) }));
+}
+
+export async function retryBranchJobs(store: Store, project: Project, pipelineId: number, jobId?: number) {
+  const { remote, token } = await projectRemoteAndToken(store, project);
+  await executeRetryJobs(remote, token, pipelineId, jobId);
+  return { ok: true };
+}
+
+/** One job when `jobId` is given, otherwise every failed job of the pipeline. */
+export async function executeRetryJobs(
+  remote: ReturnType<typeof parseRemote>, token: string, pipelineId: number, jobId?: number,
+): Promise<void> {
+  const { provider, repository, api } = remote;
+  if (provider === "github") {
+    const headers = { Accept: "application/vnd.github+json", Authorization: `Bearer ${token}`, "User-Agent": "Act-Dock" };
+    const base = `${api}/repos/${repository}/actions`;
+    await requestApi(jobId ? `${base}/jobs/${jobId}/rerun` : `${base}/runs/${pipelineId}/rerun-failed-jobs`, "POST", headers);
+    return;
+  }
+  const base = `${api}/projects/${encodeURIComponent(repository)}`;
+  await requestApi(jobId ? `${base}/jobs/${jobId}/retry` : `${base}/pipelines/${pipelineId}/retry`, "POST",
+    { "PRIVATE-TOKEN": token, Accept: "application/json" });
 }
 
 export function isValidBranchName(name: string): boolean {

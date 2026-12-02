@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { ArrowUpRight, ChevronDown, ChevronRight, GitBranch, Pencil, RefreshCw, Search, Trash2 } from "lucide-react";
+import { ArrowUpRight, ChevronDown, ChevronRight, GitBranch, Pencil, RefreshCw, RotateCcw, Search, Trash2 } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -455,6 +455,9 @@ export function RemotePipelineView({ selection, onClose }: { selection: RemoteSe
   const [jobErrors, setJobErrors] = useState<Record<number, RemoteJobErrors | string>>({});
   /** What the last reload found, so a reload that changes nothing still visibly did something. */
   const [checked, setChecked] = useState<{ at: Date; changed: boolean } | null>(null);
+  /** The job being retried, or "all" for every failed job. */
+  const [retrying, setRetrying] = useState<number | "all" | null>(null);
+  const [fullLog, setFullLog] = useState<Set<number>>(new Set());
   const request = useRef(0);
   const shown = useRef("");
 
@@ -495,8 +498,32 @@ export function RemotePipelineView({ selection, onClose }: { selection: RemoteSe
     finally { if (!stale()) setLoading(false); }
   }
 
+  const isFailed = (job: RemotePipelineDetail["jobs"][number]) =>
+    ["failure", "failed", "timed_out", "startup_failure"].includes(job.conclusion || job.status);
+  const failedJobs = detail?.jobs.filter(isFailed) ?? [];
+
+  async function retry(jobId?: number) {
+    if (!branch.id || retrying) return;
+    setRetrying(jobId ?? "all");
+    try {
+      await api("retry_branch_jobs", { projectId, pipelineId: branch.id, ...(jobId ? { jobId } : {}) });
+      toast.success(jobId ? "Job restarted" : "Failed jobs restarted");
+      // The provider needs a moment before the restarted jobs report as running.
+      await new Promise((resolve) => setTimeout(resolve, 1500));
+      await load(branch, true);
+    } catch (e) { toast.error(fail(e)); }
+    finally { setRetrying(null); }
+  }
+
+  const toggleLog = (id: number) => setFullLog((open) => {
+    const next = new Set(open);
+    if (!next.delete(id)) next.add(id);
+    return next;
+  });
+
   useEffect(() => {
     setBranch(selection.branch);
+    setFullLog(new Set());
     void load(selection.branch, false);
     return () => { request.current++; };
   }, [projectId, selection.branch.branch, selection.branch.id]);
@@ -518,6 +545,11 @@ export function RemotePipelineView({ selection, onClose }: { selection: RemoteSe
           {safePipelineUrl(branch.url, provider, host) && (
             <Button size="sm" variant="ghost" onClick={() => void openExternal(branch.url!)}>
               <ArrowUpRight className="size-3.5" /> Open
+            </Button>
+          )}
+          {failedJobs.length > 0 && (
+            <Button size="sm" variant="ghost" disabled={!!retrying || loading} onClick={() => void retry()} title="Restart every failed job in this pipeline">
+              <RotateCcw className={`size-3.5 ${retrying === "all" ? "animate-spin" : ""}`} /> Retry failed ({failedJobs.length})
             </Button>
           )}
           <Button size="sm" variant="ghost" disabled={loading} onClick={() => void load(branch, true)} title="Check the provider again for this branch's latest pipeline, jobs and errors">
@@ -549,7 +581,17 @@ export function RemotePipelineView({ selection, onClose }: { selection: RemoteSe
           const excerpt = jobErrors[job.id];
           return (
             <div key={job.id} className="border border-border/70 rounded-md p-3 space-y-1 text-sm">
-              <div className="flex justify-between gap-2"><strong>{job.name}</strong><span>{job.conclusion || job.status}</span></div>
+              <div className="flex justify-between items-center gap-2">
+                <strong>{job.name}</strong>
+                <span className="flex items-center gap-2">
+                  {isFailed(job) && (
+                    <Button size="sm" variant="outline" className="h-6 px-2 text-xs" disabled={!!retrying || loading} onClick={() => void retry(job.id)}>
+                      <RotateCcw className={`size-3 ${retrying === job.id ? "animate-spin" : ""}`} /> Retry
+                    </Button>
+                  )}
+                  {job.conclusion || job.status}
+                </span>
+              </div>
               {job.stage && <p className="text-xs text-muted-foreground">Stage: {job.stage}</p>}
               {job.failureReason && <p className="form-error">{job.failureReason}</p>}
               {job.steps.map((step) => (
@@ -559,10 +601,24 @@ export function RemotePipelineView({ selection, onClose }: { selection: RemoteSe
               ))}
               {typeof excerpt === "string" && <p className="field-help">{excerpt}</p>}
               {excerpt && typeof excerpt === "object" && (
-                <pre className="mono whitespace-pre-wrap break-words text-xs max-h-72 overflow-auto">
-                  {excerpt.lines.join("\n") || "No error lines found in the available log."}
-                  {excerpt.truncated ? "\nLog excerpt truncated." : ""}
-                </pre>
+                <div className="space-y-1">
+                  <pre className="mono whitespace-pre-wrap break-words text-xs max-h-72 overflow-auto rounded border border-destructive/40 bg-destructive/5 p-2">
+                    {fullLog.has(job.id)
+                      ? excerpt.log.join("\n") || "The job log is empty."
+                      : excerpt.lines.join("\n") || "No error lines found in the available log."}
+                    {excerpt.truncated ? "\nLog excerpt truncated." : ""}
+                  </pre>
+                  <div className="flex gap-1">
+                    <Button size="sm" variant="ghost" className="h-6 px-2 text-xs" onClick={() => toggleLog(job.id)}>
+                      {fullLog.has(job.id) ? "Show errors only" : "Show full log"}
+                    </Button>
+                    {safePipelineUrl(job.url, provider, host) && (
+                      <Button size="sm" variant="ghost" className="h-6 px-2 text-xs" onClick={() => void openExternal(job.url!)}>
+                        <ArrowUpRight className="size-3" /> Open job
+                      </Button>
+                    )}
+                  </div>
+                </div>
               )}
             </div>
           );

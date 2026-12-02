@@ -32,7 +32,7 @@ import {
   listCategoryGitAccess, listProjectGitAccess, putCategoryGitAccess,
   putProjectGitAccess, addGitHost, removeGitHost, getLatestPipelines, listGitHosts, deleteCategoryGitAccess, deleteProjectGitAccess,
   listBranchPipelines, deleteBranch, renameBranch,
-  getBranchPipelineDetail, getBranchJobErrors,
+  getBranchPipelineDetail, getBranchJobErrors, retryBranchJobs,
 } from "./branch-pipelines";
 import { getPullRequest, listPullRequests, submitPullRequestReview } from "./pull-requests";
 import { claudeAnswer, claudeReview } from "./claude-review";
@@ -484,6 +484,10 @@ export async function serve() {
       case "get_branch_job_errors": {
         const p = methods.get_branch_job_errors.parse(raw);
         return getBranchJobErrors(store, store.project(p.projectId), p.jobId);
+      }
+      case "retry_branch_jobs": {
+        const p = methods.retry_branch_jobs.parse(raw);
+        return retryBranchJobs(store, store.project(p.projectId), p.pipelineId, p.jobId);
       }
       case "list_pull_requests": {
         const p = methods.list_pull_requests.parse(raw);
