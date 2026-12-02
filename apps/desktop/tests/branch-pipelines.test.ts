@@ -8,6 +8,7 @@ import {
   deleteProjectGitAccess, fetchBranchPipelines, fetchBranchPipelineDetail, fetchBranchJobErrors, listBranchPipelines,
   listProjectGitAccess, fetchLatestPipelines, pipelineState, normalizeHost, parseRemote, putCategoryGitAccess, putProjectGitAccess,
   executeDeleteBranch, executeRenameBranch, executeRetryJobs, isValidBranchName,
+  getCategoryGitAccessToken, getProjectGitAccessToken,
 } from "../src/runner/branch-pipelines";
 
 const originalFetch = globalThis.fetch;
@@ -128,6 +129,39 @@ test("project token overrides a shared category token and values stay out of SQL
     store.close();
     if (oldHelper) process.env.ACT_DOCK_HELPER_PATH = oldHelper;
     else delete process.env.ACT_DOCK_HELPER_PATH;
+    await rm(directory, { recursive: true, force: true });
+  }
+});
+
+test("copying a saved project token returns only that project's credential", async () => {
+  const directory = await mkdtemp(join(tmpdir(), "ad-git-copy-"));
+  const store = new Store(directory);
+  try {
+    store.putProject({ id: "one", name: "One", path: directory, category: "Group", defaults: {} });
+    store.putProject({ id: "two", name: "Two", path: join(directory, "two"), category: "Group", defaults: {} });
+    await putCategoryGitAccess(store, "Group", "gitlab", "shared-secret-canary");
+    await putProjectGitAccess(store, "one", "gitlab", "one-secret-canary");
+    expect(await getProjectGitAccessToken(store, "one", "gitlab")).toBe("one-secret-canary");
+    await expect(getProjectGitAccessToken(store, "two", "gitlab")).rejects.toThrow();
+    await expect(getProjectGitAccessToken(store, "one", "github")).rejects.toThrow();
+    await expect(getProjectGitAccessToken(store, "missing", "gitlab")).rejects.toThrow();
+  } finally {
+    store.close();
+    await rm(directory, { recursive: true, force: true });
+  }
+});
+
+test("copying a saved category token returns only that category's credential", async () => {
+  const directory = await mkdtemp(join(tmpdir(), "ad-git-category-copy-"));
+  const store = new Store(directory);
+  try {
+    await putCategoryGitAccess(store, "Backend", "gitlab", "backend-secret-canary");
+    await putCategoryGitAccess(store, "Frontend", "gitlab", "frontend-secret-canary");
+    expect(await getCategoryGitAccessToken(store, "Backend", "gitlab")).toBe("backend-secret-canary");
+    await expect(getCategoryGitAccessToken(store, "Backend", "github")).rejects.toThrow();
+    await expect(getCategoryGitAccessToken(store, "Other", "gitlab")).rejects.toThrow();
+  } finally {
+    store.close();
     await rm(directory, { recursive: true, force: true });
   }
 });

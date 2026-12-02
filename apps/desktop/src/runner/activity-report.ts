@@ -13,7 +13,7 @@ import {
 } from "../shared/contracts";
 import { DEFAULT_REPORT_TEMPLATE } from "../shared/report-template";
 import { findClaude, runClaude } from "./claude-review";
-import { kv, listMembers, putKv } from "./jira";
+import { kv, listMembers, putKv } from "./team-members";
 import { mapLimit } from "./map-limit";
 import type { Store } from "./store";
 

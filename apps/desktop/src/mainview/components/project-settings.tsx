@@ -33,6 +33,7 @@ import {
 import { api, chooseFile } from "@/lib/api";
 import { GitAccessSettings } from "./git-access";
 import { TeamSettings } from "./team";
+import { DevPortalProjectLink } from "./dev-portal-project-link";
 import { subscribeEvents } from "@/lib/events";
 import { fail } from "./common";
 import {
@@ -195,7 +196,7 @@ export function ProjectSettingsView({
     ["caches", "Caches", HardDrive],
     ["secrets", "Secrets & env", KeyRound],
     ["git", "Git access", KeyRound],
-    ["team", "Team & Jira", Users],
+    ["team", "Team & Dev Portal", Users],
   ];
   return (
     <div className="page-content settings-page">
@@ -301,7 +302,8 @@ export function ProjectSettingsView({
               {project.category && <p className="field-help">This project belongs to {project.category}. If no project token is saved, its category token is used.</p>}
             </TabsContent>
             <TabsContent value="team">
-              <TeamSettings scope={{ projectId: project.id }} />
+              <DevPortalProjectLink project={project} onSaved={onSaved} />
+              <TeamSettings scope={{ projectId: project.id }} remoteProjectId={project.devPortalProjectId} remoteBaseUrl={project.devPortalBaseUrl} />
             </TabsContent>
           </>
         )}

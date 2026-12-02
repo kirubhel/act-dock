@@ -81,7 +81,9 @@ import {
 import { api, openExternal } from "@/lib/api";
 import { AddProjectDialog } from "@/components/add-project-dialog";
 import { BranchPipelinePanel, GitAccessSettings, RemotePipelineView, type RemoteSelection } from "@/components/git-access";
-import { CreateJiraTaskDialog, TeamSettings } from "@/components/team";
+import { TeamSettings } from "@/components/team";
+import { CreateDevPortalTaskDialog } from "@/components/create-dev-portal-task";
+import { DevPortalProjectsView } from "@/components/dev-portal-projects";
 import { AiToolkitView } from "@/components/ai-toolkit";
 import { ReportView } from "@/components/report";
 import { PullRequestPanel, PullRequestReview, type PullRequestSelection } from "@/components/pull-requests";
@@ -108,6 +110,8 @@ import {
   type Health,
   type HealthReport,
   type Project,
+  type DevPortalConfig,
+  type DevPortalProject,
   type Run,
   type Settings,
   type Workflow,
@@ -120,7 +124,8 @@ type View =
   | "settings"
   | "health"
   | "ai"
-  | "report";
+  | "report"
+  | "dev-portal";
 function Workspace() {
   const [projects, setProjects] = useState<Project[]>([]),
     [runs, setRuns] = useState<Run[]>([]),
@@ -138,7 +143,12 @@ function Workspace() {
   const [workflowError, setWorkflowError] = useState("");
   const [gitCategory, setGitCategory] = useState<string | null>(null);
   const [teamCategory, setTeamCategory] = useState<string | null>(null);
-  const [jiraOpen, setJiraOpen] = useState(false);
+  const [portalTaskOpen, setPortalTaskOpen] = useState(false);
+  const [portalConfig, setPortalConfig] = useState<DevPortalConfig>({ tokenConfigured: false });
+  const [portalProjects, setPortalProjects] = useState<DevPortalProject[]>([]);
+  const [selectedPortal, setSelectedPortal] = useState<string | null>(null);
+  const [portalLoading, setPortalLoading] = useState(false);
+  const [portalError, setPortalError] = useState("");
   const { isMobile, setOpenMobile } = useSidebar();
   const { sidebar, setSidebar, workflow: workflowWidth, setWorkflow: setWorkflowWidth } = useLayout();
   const workspaceRef = useRef<HTMLDivElement>(null);
@@ -281,6 +291,28 @@ function Workspace() {
       return a.category.localeCompare(b.category);
     });
   }, [filteredProjects]);
+  const refreshPortalProjects = useCallback(async () => {
+    setPortalLoading(true);
+    setPortalError("");
+    try {
+      const config = await api("get_dev_portal_config");
+      const next = config.tokenConfigured ? await api("list_dev_portal_projects") : [];
+      setPortalConfig(config);
+      setPortalProjects(next);
+      setSelectedPortal((previous) => previous && next.some((item) => item.id === previous) ? previous : null);
+    } catch (e) {
+      setPortalProjects([]);
+      setPortalError(fail(e));
+    } finally {
+      setPortalLoading(false);
+    }
+  }, []);
+  useEffect(() => {
+    void refreshPortalProjects();
+    const onFocus = () => void refreshPortalProjects();
+    window.addEventListener("focus", onFocus);
+    return () => window.removeEventListener("focus", onFocus);
+  }, [refreshPortalProjects]);
   const refresh = useCallback(async () => {
     try {
       const [p, r] = await Promise.all([
@@ -705,6 +737,36 @@ function Workspace() {
             </SidebarGroupContent>
           </SidebarGroup>
           <SidebarGroup>
+            <div className="sidebar-section-heading">
+              <SidebarGroupLabel>Dev Portal</SidebarGroupLabel>
+              <IconButton label="Refresh Dev Portal projects" disabled={portalLoading} onClick={() => void refreshPortalProjects()}>
+                <RefreshCw className={`size-4 ${portalLoading ? "animate-spin" : ""}`} />
+              </IconButton>
+            </div>
+            <SidebarGroupContent>
+              <SidebarMenu>
+                <SidebarMenuItem>
+                  <SidebarMenuButton isActive={view === "dev-portal" && !selectedPortal} onClick={() => {
+                    setSelectedPortal(null); setView("dev-portal"); closeNavigation();
+                    void refreshPortalProjects();
+                  }}>
+                    <Boxes className="size-4" /><span>All projects</span>
+                    {portalProjects.length > 0 && <span className="ml-auto text-xs text-muted-foreground">{portalProjects.length}</span>}
+                  </SidebarMenuButton>
+                </SidebarMenuItem>
+                {portalProjects.map((item) => <SidebarMenuItem key={item.id}>
+                  <SidebarMenuButton size="sm" isActive={view === "dev-portal" && selectedPortal === item.id}
+                    onClick={() => { setSelectedPortal(item.id); setView("dev-portal"); closeNavigation(); }} tooltip={item.id}>
+                    <Boxes className="size-3.5 shrink-0 text-muted-foreground" />
+                    <span className="truncate">{item.name}</span>
+                  </SidebarMenuButton>
+                </SidebarMenuItem>)}
+                {!portalConfig.tokenConfigured && !portalLoading && <p className="sidebar-empty">Connect in Settings to see portal projects.</p>}
+                {portalError && <p className="sidebar-empty text-destructive" role="alert">{portalError}</p>}
+              </SidebarMenu>
+            </SidebarGroupContent>
+          </SidebarGroup>
+          <SidebarGroup>
             <SidebarGroupLabel>Workspace</SidebarGroupLabel>
             <SidebarMenu>
               {(
@@ -865,6 +927,8 @@ function Workspace() {
                         ? "AI toolkit"
                         : view === "report"
                           ? "Generate report"
+                          : view === "dev-portal"
+                            ? portalProjects.find((item) => item.id === selectedPortal)?.name || "Dev Portal projects"
                           : "Settings"}
             </strong>
           </div>
@@ -915,7 +979,7 @@ function Workspace() {
                 </div>
                 <div className="flex items-center">
                   {project && (
-                    <IconButton label="Create Jira task" onClick={() => setJiraOpen(true)}>
+                    <IconButton label="Create Dev Portal task" onClick={() => setPortalTaskOpen(true)}>
                       <ListTodo className="size-4" />
                     </IconButton>
                   )}
@@ -1283,6 +1347,15 @@ function Workspace() {
             <ReportView />
           </ScrollArea>
         )}
+        {view === "dev-portal" && (
+          <ScrollArea className="page-scroll">
+            <DevPortalProjectsView projects={portalProjects} selected={selectedPortal} localProjects={projects}
+              baseUrl={portalConfig.tokenConfigured ? portalConfig.baseUrl : undefined}
+              loading={portalLoading} error={portalError} onSelect={setSelectedPortal}
+              onOpenLocal={selectProject} onRefresh={() => void refreshPortalProjects()}
+              onOpenSettings={() => { setSettingsTab("general"); setView("settings"); }} />
+          </ScrollArea>
+        )}
         {view === "health" && (
           <ScrollArea className="page-scroll">
             <HealthView
@@ -1325,6 +1398,7 @@ function Workspace() {
                 refreshHealth();
               }}
               onHealth={refreshHealth}
+              onDevPortalChanged={() => void refreshPortalProjects()}
               onStopped={() => {
                 setRunnerStopped(true);
                 toast.success("Runner stopped");
@@ -1394,7 +1468,7 @@ function Workspace() {
           {teamCategory && <TeamSettings scope={{ category: teamCategory }} />}
         </DialogContent>
       </Dialog>
-      {project && jiraOpen && <CreateJiraTaskDialog project={project} onClose={() => setJiraOpen(false)} />}
+      {project && portalTaskOpen && <CreateDevPortalTaskDialog project={project} onClose={() => setPortalTaskOpen(false)} />}
       {project && runWorkflow && (
         <RunDialog
           key={runWorkflow.workflow.path + (runWorkflow.initialJobId || "")}

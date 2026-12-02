@@ -1,0 +1,252 @@
+import { AppError, type Project } from "../shared/contracts";
+import { decryptToken, encryptToken, type Credential } from "./branch-pipelines";
+import { addMember, listMembers } from "./team-members";
+import { Store } from "./store";
+
+type StoredConfig = { baseUrl: string } & Credential;
+export type PortalConfig = { baseUrl?: string; tokenConfigured: boolean };
+export type PortalProject = { id: string; name: string };
+export type PortalUser = { id: string; name: string; email?: string };
+export type PortalRole = { id: string; name: string };
+export type PortalMember = { userId: string; name: string; email?: string; roleName?: string };
+export type PortalIssue = { id: string; key?: string; url?: string };
+const CONFIG_KEY = "dev-portal-config";
+
+export function normalizePortalUrl(input: string): string {
+  let url: URL;
+  try { url = new URL(input.trim()); }
+  catch { throw new AppError("PORTAL_URL_INVALID", "Enter a Dev Portal API URL ending in /api/v1."); }
+  const loopback = ["localhost", "127.0.0.1", "[::1]"].includes(url.hostname);
+  if ((url.protocol !== "https:" && !(url.protocol === "http:" && loopback)) ||
+    url.username || url.password || url.search || url.hash || url.pathname.replace(/\/$/, "") !== "/api/v1")
+    throw new AppError("PORTAL_URL_INVALID", "Use an HTTPS API URL ending in /api/v1 (HTTP is allowed only for localhost).");
+  return url.origin + "/api/v1";
+}
+
+function stored(store: Store): StoredConfig | null {
+  const row = store.db.query("SELECT value FROM installation WHERE key=?").get(CONFIG_KEY) as { value: string } | null;
+  if (!row) return null;
+  try { return JSON.parse(row.value) as StoredConfig; } catch { return null; }
+}
+export function getDevPortalConfig(store: Store): PortalConfig {
+  const c = stored(store);
+  return c ? { baseUrl: c.baseUrl, tokenConfigured: !!c.encrypted } : { tokenConfigured: false };
+}
+export function putDevPortalConfig(store: Store, input: { baseUrl: string; token?: string }): PortalConfig {
+  const baseUrl = normalizePortalUrl(input.baseUrl);
+  const old = stored(store);
+  if (old && old.baseUrl !== baseUrl && !input.token?.trim())
+    throw new AppError("PORTAL_TOKEN_REQUIRED", "Enter a replacement token when changing the Dev Portal API URL.");
+  const credential = input.token?.trim()
+    ? { id: crypto.randomUUID(), updatedAt: new Date().toISOString(), ...encryptToken(store, input.token.trim()) }
+    : old;
+  if (!credential?.encrypted) throw new AppError("PORTAL_TOKEN_REQUIRED", "Paste a Dev Portal personal access token.");
+  store.db.query("INSERT INTO installation (key,value) VALUES (?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value")
+    .run(CONFIG_KEY, JSON.stringify({ ...credential, baseUrl }));
+  return getDevPortalConfig(store);
+}
+export function deleteDevPortalConfig(store: Store): null {
+  store.db.query("DELETE FROM installation WHERE key=?").run(CONFIG_KEY);
+  return null;
+}
+
+async function portalResponse(store: Store, path: string, init: { method?: "GET" | "POST"; body?: unknown } = {}): Promise<{ data: unknown; meta?: unknown }> {
+  const c = stored(store), token = c && decryptToken(store, c);
+  if (!c || !token) throw new AppError("PORTAL_NOT_CONFIGURED", "Connect Dev Portal in General settings first.");
+  let response: Response;
+  try {
+    response = await fetch(c.baseUrl + path, {
+      method: init.method || "GET", redirect: "manual", signal: AbortSignal.timeout(20_000),
+      headers: { Authorization: `Bearer ${token}`, Accept: "application/json",
+        ...(init.body === undefined ? {} : { "Content-Type": "application/json" }) },
+      body: init.body === undefined ? undefined : JSON.stringify(init.body),
+    });
+  } catch { throw new AppError("PORTAL_UNREACHABLE", "Could not reach Dev Portal. Check its API URL and your connection."); }
+  if (response.status >= 300 && response.status < 400)
+    throw new AppError("PORTAL_REDIRECT", "Dev Portal redirected the request. Check the API URL.");
+  if (response.status === 401) throw new AppError("PORTAL_UNAUTHORIZED", "Dev Portal rejected the access token.");
+  if (response.status === 403) throw new AppError("PORTAL_FORBIDDEN", "The access token lacks permission for this Dev Portal action.");
+  if (response.status === 409) throw new AppError("PORTAL_CONFLICT", "This user may already be a project member. Refresh the member list.");
+  if (response.status === 429) throw new AppError("PORTAL_RATE_LIMITED", "Dev Portal is rate limiting requests. Try again later.");
+  if (!response.ok) throw new AppError("PORTAL_REQUEST_FAILED", `Dev Portal returned HTTP ${response.status}.`);
+  const reader = response.body?.getReader();
+  const decoder = new TextDecoder();
+  let raw = "", bytes = 0;
+  if (reader) {
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      bytes += value.byteLength;
+      if (bytes > 1_048_576) {
+        await reader.cancel().catch(() => {});
+        throw new AppError("PORTAL_RESPONSE_TOO_LARGE", "Dev Portal returned too much data.");
+      }
+      raw += decoder.decode(value, { stream: true });
+    }
+    raw += decoder.decode();
+  }
+  if (!raw) return { data: null };
+  let parsed: unknown;
+  try { parsed = JSON.parse(raw); }
+  catch { throw new AppError("PORTAL_RESPONSE_INVALID", "Dev Portal returned invalid JSON."); }
+  if (!parsed || typeof parsed !== "object") throw new AppError("PORTAL_RESPONSE_INVALID", "Dev Portal returned an invalid response.");
+  const envelope = parsed as Record<string, unknown>;
+  if (envelope.status === "ERROR" || envelope.success === false)
+    throw new AppError("PORTAL_REQUEST_FAILED", "Dev Portal reported an error.");
+  return { data: Object.hasOwn(envelope, "data") ? envelope.data : parsed, meta: envelope.meta };
+}
+const portalRequest = async (store: Store, path: string, init: { method?: "GET" | "POST"; body?: unknown } = {}) =>
+  (await portalResponse(store, path, init)).data;
+function records(value: unknown): Record<string, unknown>[] {
+  const list = Array.isArray(value) ? value
+    : value && typeof value === "object" && Array.isArray((value as { items?: unknown }).items)
+      ? (value as { items: unknown[] }).items : null;
+  if (!list || !list.every((v) => v && typeof v === "object" && !Array.isArray(v)))
+    throw new AppError("PORTAL_RESPONSE_INVALID", "Dev Portal returned an unexpected list format.");
+  return list as Record<string, unknown>[];
+}
+function requiredString(value: unknown, label: string): string {
+  if (typeof value !== "string" || !value.trim())
+    throw new AppError("PORTAL_RESPONSE_INVALID", `Dev Portal returned a record without ${label}.`);
+  return value;
+}
+const optionalString = (value: unknown) => typeof value === "string" && value ? value : undefined;
+const hasNext = (meta: unknown) => !!meta && typeof meta === "object" && (meta as { hasNextPage?: unknown }).hasNextPage === true;
+
+export async function listDevPortalProjects(store: Store): Promise<PortalProject[]> {
+  const projects: PortalProject[] = [];
+  for (let page = 1; page <= 100; page++) {
+    const response = await portalResponse(store, page === 1 ? "/projects" : `/projects?page=${page}&pageSize=20`);
+    projects.push(...records(response.data).map((p) => ({
+      id: requiredString(p.id, "project ID"), name: requiredString(p.name, "project name"),
+    })));
+    if (!hasNext(response.meta)) break;
+  }
+  return projects;
+}
+export async function checkDevPortalConnection(store: Store) {
+  return { connected: true as const, projectCount: (await listDevPortalProjects(store)).length };
+}
+export async function createDevPortalProject(store: Store, name: string): Promise<PortalProject> {
+  const cleanName = name.trim();
+  if (!cleanName || cleanName.length > 63)
+    throw new AppError("PORTAL_PROJECT_NAME_INVALID", "Enter a project name of 1 to 63 characters.");
+  const data = await portalRequest(store, "/projects", { method: "POST", body: { name: cleanName } });
+  const id = typeof data === "string" ? data : data && typeof data === "object" ? (data as { id?: unknown }).id : undefined;
+  return { id: requiredString(id, "project ID"), name: cleanName };
+}
+export async function linkDevPortalProject(store: Store, projectId: string, remoteId: string): Promise<Project> {
+  store.project(projectId);
+  const baseUrl = stored(store)?.baseUrl;
+  if (!(await listDevPortalProjects(store)).some((p) => p.id === remoteId))
+    throw new AppError("PORTAL_PROJECT_MISSING", "The selected Dev Portal project is not available to this token.");
+  if (!baseUrl || stored(store)?.baseUrl !== baseUrl)
+    throw new AppError("PORTAL_CONNECTION_CHANGED", "The Dev Portal connection changed. Choose the project again.");
+  return store.putProject({ ...store.project(projectId), devPortalProjectId: remoteId, devPortalBaseUrl: baseUrl });
+}
+export function unlinkDevPortalProject(store: Store, projectId: string): Project {
+  const { devPortalProjectId: _linked, devPortalBaseUrl: _baseUrl, ...project } = store.project(projectId);
+  return store.putProject(project);
+}
+function linkedProject(store: Store, projectId: string): Project & { devPortalProjectId: string } {
+  const project = store.project(projectId);
+  if (!project.devPortalProjectId) throw new AppError("PORTAL_PROJECT_UNLINKED", "Link this local project to a Dev Portal project first.");
+  if (project.devPortalBaseUrl !== stored(store)?.baseUrl)
+    throw new AppError("PORTAL_PROJECT_RELINK_REQUIRED", "The Dev Portal connection changed. Please relink this local project.");
+  return project as Project & { devPortalProjectId: string };
+}
+function assertLinkUnchanged(store: Store, project: Project & { devPortalProjectId: string }) {
+  const current = linkedProject(store, project.id);
+  if (current.devPortalProjectId !== project.devPortalProjectId || current.devPortalBaseUrl !== project.devPortalBaseUrl)
+    throw new AppError("PORTAL_PROJECT_RELINK_REQUIRED", "The project link changed. Please try again.");
+}
+export async function listDevPortalUsers(store: Store): Promise<PortalUser[]> {
+  const users: PortalUser[] = [];
+  for (let page = 1; page <= 100; page++) {
+    const response = await portalResponse(store, `/users?page=${page}&pageSize=20`);
+    const batch = records(response.data).map((u) => ({
+      id: requiredString(u.id, "user ID"), name: requiredString(u.name ?? u.displayName, "user name"),
+      ...(optionalString(u.email) ? { email: optionalString(u.email) } : {}),
+    }));
+    users.push(...batch);
+    if (response.meta && typeof response.meta === "object" && Object.hasOwn(response.meta, "hasNextPage")) {
+      if (!hasNext(response.meta)) break;
+    } else if (batch.length < 20) break;
+  }
+  return users;
+}
+export async function listDevPortalRoles(store: Store): Promise<PortalRole[]> {
+  const roles: PortalRole[] = [];
+  for (let page = 1; page <= 100; page++) {
+    let response: Awaited<ReturnType<typeof portalResponse>>;
+    try { response = await portalResponse(store, page === 1 ? "/roles" : `/roles?page=${page}&pageSize=20`); }
+    catch (error) {
+      if (error instanceof AppError && error.message === "Dev Portal returned HTTP 404.")
+        throw new AppError("PORTAL_ROLES_UNAVAILABLE", "The Dev Portal roles endpoint is unavailable. Member assignment requires a supported roles API.");
+      throw error;
+    }
+    roles.push(...records(response.data).filter((r) => r.isActive !== false).map((r) => ({
+      id: requiredString(r.id, "role ID"), name: requiredString(r.name, "role name"),
+    })));
+    if (!hasNext(response.meta)) break;
+  }
+  return roles;
+}
+export async function listDevPortalMembers(store: Store, projectId: string): Promise<PortalMember[]> {
+  const project = linkedProject(store, projectId);
+  const path = `/projects/${encodeURIComponent(project.devPortalProjectId)}/members`;
+  const members: PortalMember[] = [];
+  for (let page = 1; page <= 100; page++) {
+    const response = await portalResponse(store, page === 1 ? path : `${path}?page=${page}&pageSize=20`);
+    members.push(...records(response.data).map((m) => ({
+      userId: requiredString(m.userId, "member user ID"),
+      name: requiredString(m.userName ?? m.name, "member name"),
+      ...(optionalString(m.userEmail ?? m.email) ? { email: optionalString(m.userEmail ?? m.email) } : {}),
+      ...(optionalString(m.roleName) ? { roleName: optionalString(m.roleName) } : {}),
+    })));
+    if (!hasNext(response.meta)) break;
+  }
+  return members;
+}
+export async function addDevPortalMember(store: Store, projectId: string, userId: string, roleId: string): Promise<PortalMember[]> {
+  const project = linkedProject(store, projectId);
+  const [users, roles] = await Promise.all([listDevPortalUsers(store), listDevPortalRoles(store)]);
+  const user = users.find((u) => u.id === userId);
+  if (!user) throw new AppError("PORTAL_USER_MISSING", "Select a Dev Portal user from the list.");
+  const role = roles.find((r) => r.id === roleId);
+  if (!role) throw new AppError("PORTAL_ROLE_MISSING", "Select a Dev Portal role from the list.");
+  const before = await listDevPortalMembers(store, projectId);
+  if (before.some((m) => m.userId === userId)) throw new AppError("PORTAL_CONFLICT", "This user is already a project member.");
+  assertLinkUnchanged(store, project);
+  await portalRequest(store, `/projects/${encodeURIComponent(project.devPortalProjectId)}/members`, {
+    method: "POST", body: { userId, roleId },
+  });
+  if (user.email && !listMembers(store, { projectId }).members.some((m) => m.email === user.email))
+    addMember(store, { projectId }, user.name, user.email);
+  return listDevPortalMembers(store, projectId).catch(() => [...before, {
+    userId: user.id, name: user.name, ...(user.email ? { email: user.email } : {}), roleName: role.name,
+  }]);
+}
+export async function createDevPortalIssue(store: Store, projectId: string, input: {
+  title: string; description?: string; priority: string; type: string; assignedTo?: string;
+}): Promise<PortalIssue> {
+  const project = linkedProject(store, projectId);
+  if (input.assignedTo && !(await listDevPortalMembers(store, projectId)).some((m) => m.userId === input.assignedTo))
+    throw new AppError("PORTAL_ASSIGNEE_NOT_MEMBER", "Assign the task to a current member of the linked Dev Portal project.");
+  assertLinkUnchanged(store, project);
+  const data = await portalRequest(store, "/issues", { method: "POST", body: {
+    projectId: project.devPortalProjectId, title: input.title,
+    ...(input.description ? { description: input.description } : {}),
+    priority: input.priority, type: input.type,
+    ...(input.assignedTo ? { assignedTo: input.assignedTo } : {}),
+  } });
+  const result = typeof data === "string" ? { id: data } : data as Record<string, unknown>;
+  if (!result || typeof result !== "object") throw new AppError("PORTAL_RESPONSE_INVALID", "Dev Portal did not return an issue ID.");
+  const candidate = optionalString(result.url);
+  let url: string | undefined;
+  try { if (candidate && new URL(candidate).protocol === "https:" && new URL(candidate).origin === new URL(stored(store)!.baseUrl).origin) url = candidate; } catch {}
+  return { id: requiredString(result.id, "issue ID"),
+    ...(optionalString(result.key) ? { key: optionalString(result.key) } : {}),
+    ...(url ? { url } : {}),
+  };
+}

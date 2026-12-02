@@ -47,6 +47,7 @@ import {
   type Layers,
 } from "./execution-editor";
 import { fail } from "./common";
+import { DevPortalConnection } from "./dev-portal-connection";
 export type SettingsTab = "general" | "images" | "behavior" | "caches";
 const settingsTabFields: Record<SettingsTab, (keyof ExecutionOptions)[]> = {
   general: [],
@@ -63,6 +64,7 @@ export function SettingsView({
   onTab,
   onSaved,
   onHealth,
+  onDevPortalChanged,
   onStopped,
 }: {
   settings: Settings;
@@ -71,6 +73,7 @@ export function SettingsView({
   onTab: (t: SettingsTab) => void;
   onSaved: (s: Settings) => void;
   onHealth: () => void;
+  onDevPortalChanged: () => void;
   onStopped: () => void;
 }) {
   const [draft, setDraft] = useState(settings),
@@ -137,6 +140,7 @@ export function SettingsView({
         </TabsList>
         <TabsContent value="general">
           <div className="tab-stack">
+            <DevPortalConnection onChanged={onDevPortalChanged} />
             <SettingBlock title="Appearance">
               <OptionCards
                 name="theme"

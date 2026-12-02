@@ -97,6 +97,17 @@ export function GitAccessSettings({ scope }: { scope: Scope }) {
     } catch (e) { setError(fail(e)); }
     finally { setBusy(false); }
   }
+  async function copy(provider: GitProvider) {
+    setBusy(true); setError("");
+    try {
+      const token = scope.projectId
+        ? await api("get_project_git_access_token", { projectId: scope.projectId, provider })
+        : await api("get_category_git_access_token", { category: scope.category!, provider });
+      await navigator.clipboard.writeText(token);
+      toast.success("Access token copied");
+    } catch (e) { setError(fail(e)); }
+    finally { setBusy(false); }
+  }
   return <div className="tab-stack">
     <p className="field-help">Tokens are stored in your system vault. They are used only to read remote branches and pipeline results. A project token takes priority over its category token.</p>
     <GitHostSettings />
@@ -114,6 +125,7 @@ export function GitAccessSettings({ scope }: { scope: Scope }) {
           <Button size="sm" disabled={busy || !values[provider]} onClick={() => void save(provider)}>
             {configured ? "Replace token" : "Save token"}
           </Button>
+          {configured && <Button size="sm" variant="outline" disabled={busy} onClick={() => void copy(provider)}>Copy token</Button>}
           {configured && <Button size="sm" variant="outline" disabled={busy} onClick={() => void remove(provider)}>Remove token</Button>}
         </div>
       </div>;

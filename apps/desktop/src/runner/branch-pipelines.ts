@@ -63,6 +63,24 @@ export const listProjectGitAccess = (store: Store, projectId: string) => {
   return listAccess(store, "project", projectId);
 };
 
+async function getAccessToken(store: Store, scope: "category" | "project", value: string, provider: GitProvider): Promise<string> {
+  const item = credential(store, scope, value, provider);
+  if (!item) throw new AppError("GIT_TOKEN_MISSING", `No ${scope} access token is saved for this provider.`);
+  const local = decryptToken(store, item);
+  if (local) return local;
+  try {
+    const token = await nativeHelper<string>({ op: "vault_get", id: item.id });
+    if (token) return token;
+  } catch { /* A legacy vault entry may no longer be available. */ }
+  throw new AppError("GIT_TOKEN_UNAVAILABLE", "The saved access token could not be read from the system vault.");
+}
+export const getCategoryGitAccessToken = (store: Store, category: string, provider: GitProvider) =>
+  getAccessToken(store, "category", category, provider);
+export async function getProjectGitAccessToken(store: Store, projectId: string, provider: GitProvider): Promise<string> {
+  store.project(projectId);
+  return getAccessToken(store, "project", projectId, provider);
+}
+
 async function putAccess(
   store: Store, scope: "category" | "project", value: string, provider: GitProvider, token: string,
 ): Promise<CategoryGitAccess> {

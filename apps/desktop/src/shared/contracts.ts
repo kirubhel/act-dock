@@ -88,6 +88,8 @@ export type Project = {
   name: string;
   defaults: ProjectDefaults;
   category?: string;
+  devPortalProjectId?: string;
+  devPortalBaseUrl?: string;
 };
 export type WorkflowInput = {
   name: string;
@@ -201,6 +203,18 @@ export const memberSchema = z.object({
 });
 export type Member = z.infer<typeof memberSchema>;
 export type MemberList = { members: Member[]; category?: string };
+export const devPortalConfigSchema = z.object({ baseUrl: z.string().optional(), tokenConfigured: z.boolean() });
+export const devPortalProjectSchema = z.object({ id: z.string(), name: z.string() });
+export const devPortalUserSchema = z.object({ id: z.string(), name: z.string(), email: z.string().optional() });
+export const devPortalRoleSchema = z.object({ id: z.string(), name: z.string() });
+export const devPortalMemberSchema = z.object({ userId: z.string(), name: z.string(), email: z.string().optional(), roleName: z.string().optional() });
+export const devPortalIssueSchema = z.object({ id: z.string(), key: z.string().optional(), url: z.string().optional() });
+export type DevPortalConfig = z.infer<typeof devPortalConfigSchema>;
+export type DevPortalProject = z.infer<typeof devPortalProjectSchema>;
+export type DevPortalUser = z.infer<typeof devPortalUserSchema>;
+export type DevPortalRole = z.infer<typeof devPortalRoleSchema>;
+export type DevPortalMember = z.infer<typeof devPortalMemberSchema>;
+export type DevPortalIssue = z.infer<typeof devPortalIssueSchema>;
 export const jiraConfigSchema = z.object({
   site: z.string().optional(),
   email: z.string().optional(),
@@ -556,6 +570,8 @@ export const methods = {
   list_workflows: z.object({ projectId: z.string() }),
   list_category_git_access: z.object({ category: z.string().trim().min(1) }),
   list_project_git_access: z.object({ projectId: z.string() }),
+  get_category_git_access_token: z.object({ category: z.string().trim().min(1), provider: gitProviderSchema }),
+  get_project_git_access_token: z.object({ projectId: z.string(), provider: gitProviderSchema }),
   put_category_git_access: z.object({
     category: z.string().trim().min(1),
     provider: gitProviderSchema,
@@ -570,6 +586,22 @@ export const methods = {
   }),
   delete_project_git_access: z.object({ projectId: z.string(), provider: gitProviderSchema }),
   list_members: memberScope,
+  get_dev_portal_config: z.object({}).optional(),
+  put_dev_portal_config: z.object({ baseUrl: z.string().max(2048), token: z.string().min(1).max(49152).optional() }),
+  delete_dev_portal_config: z.object({}).optional(),
+  check_dev_portal_connection: z.object({}).optional(),
+  list_dev_portal_projects: z.object({}).optional(),
+  create_dev_portal_project: z.object({ name: z.string().trim().min(1).max(63) }),
+  link_dev_portal_project: z.object({ projectId: z.string(), remoteId: z.string().min(1) }),
+  unlink_dev_portal_project: z.object({ projectId: z.string() }),
+  list_dev_portal_users: z.object({}).optional(),
+  list_dev_portal_roles: z.object({}).optional(),
+  list_dev_portal_members: z.object({ projectId: z.string() }),
+  add_dev_portal_member: z.object({ projectId: z.string(), userId: z.string().min(1), roleId: z.string().min(1) }),
+  create_dev_portal_issue: z.object({
+    projectId: z.string(), title: z.string().trim().min(1).max(255), description: z.string().max(10000).optional(),
+    priority: z.string().trim().min(1).max(40), type: z.string().trim().min(1).max(40), assignedTo: z.string().optional(),
+  }),
   add_member: z.object({
     projectId: z.string().optional(), category: z.string().trim().min(1).optional(),
     name: z.string().trim().min(1).max(120), email: z.string().trim().toLowerCase().max(254).pipe(z.email()),
@@ -769,11 +801,26 @@ export type Results = Omit<ExecutionResults, "patch_settings"> & {
   list_workflows: Workflow[];
   list_category_git_access: CategoryGitAccess[];
   list_project_git_access: CategoryGitAccess[];
+  get_category_git_access_token: string;
+  get_project_git_access_token: string;
   put_category_git_access: CategoryGitAccess;
   delete_category_git_access: null;
   put_project_git_access: CategoryGitAccess;
   delete_project_git_access: null;
   list_members: MemberList;
+  get_dev_portal_config: DevPortalConfig;
+  put_dev_portal_config: DevPortalConfig;
+  delete_dev_portal_config: null;
+  check_dev_portal_connection: { connected: true; projectCount: number };
+  list_dev_portal_projects: DevPortalProject[];
+  create_dev_portal_project: DevPortalProject;
+  link_dev_portal_project: Project;
+  unlink_dev_portal_project: Project;
+  list_dev_portal_users: DevPortalUser[];
+  list_dev_portal_roles: DevPortalRole[];
+  list_dev_portal_members: DevPortalMember[];
+  add_dev_portal_member: DevPortalMember[];
+  create_dev_portal_issue: DevPortalIssue;
   add_member: MemberList;
   remove_member: MemberList;
   search_jira_users: JiraUser[];
@@ -841,6 +888,8 @@ const projectSchema = z.object({
   name: z.string(),
   defaults: projectDefaultsSchema,
   category: z.string().optional(),
+  devPortalProjectId: z.string().optional(),
+  devPortalBaseUrl: z.string().optional(),
 });
 const workflowSchema = z.object({
   projectId: z.string(),
@@ -992,6 +1041,8 @@ export const responses = {
   list_project_git_access: z.array(z.object({
     provider: gitProviderSchema, configured: z.boolean(), updatedAt: z.string().optional(),
   })),
+  get_category_git_access_token: z.string(),
+  get_project_git_access_token: z.string(),
   put_category_git_access: z.object({
     provider: gitProviderSchema, configured: z.boolean(), updatedAt: z.string().optional(),
   }),
@@ -1001,6 +1052,19 @@ export const responses = {
   }),
   delete_project_git_access: z.null(),
   list_members: z.object({ members: z.array(memberSchema), category: z.string().optional() }),
+  get_dev_portal_config: devPortalConfigSchema,
+  put_dev_portal_config: devPortalConfigSchema,
+  delete_dev_portal_config: z.null(),
+  check_dev_portal_connection: z.object({ connected: z.literal(true), projectCount: z.number() }),
+  list_dev_portal_projects: z.array(devPortalProjectSchema),
+  create_dev_portal_project: devPortalProjectSchema,
+  link_dev_portal_project: projectSchema,
+  unlink_dev_portal_project: projectSchema,
+  list_dev_portal_users: z.array(devPortalUserSchema),
+  list_dev_portal_roles: z.array(devPortalRoleSchema),
+  list_dev_portal_members: z.array(devPortalMemberSchema),
+  add_dev_portal_member: z.array(devPortalMemberSchema),
+  create_dev_portal_issue: devPortalIssueSchema,
   add_member: z.object({ members: z.array(memberSchema), category: z.string().optional() }),
   remove_member: z.object({ members: z.array(memberSchema), category: z.string().optional() }),
   search_jira_users: z.array(jiraUserSchema),

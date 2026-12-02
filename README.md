@@ -50,9 +50,9 @@ With the same token, the project page lists open pull requests (GitHub) or merge
 
 MCP agents can list, read, comment and request changes through `list_pull_requests`, `get_pull_request` and `submit_pull_request_review`, but only you can approve.
 
-### Team, Jira and status reports
+### Team, Dev Portal and status reports
 
-Add people under **Project settings → Team & Jira**, or from the gear beside a category in the sidebar to share them across its projects. Each member has a name, an email and an optional GitHub or GitLab username; a project lists its own members plus its group's. Connect Jira once (your Jira Cloud address, account email and an API token, stored encrypted on this machine), then use **Create Jira task** on the project page to file an issue and assign it to a member. If Jira hides a person's email, search for them by name once and Act Dock remembers the link.
+Connect Matrix Dev Portal under **Settings → General** with its API URL ending in `/api/v1` and a personal access token. The General page lists projects visible to the token and can create a portal project by name. Use **Check connection** to refresh the list. In **Project settings → Team & Dev Portal**, link each local project to a Dev Portal project by ID. A linked project's **Add member** action selects a Dev Portal user and role and grants that membership remotely; **Create Dev Portal task** files an issue and can assign it to a current portal project member. Local Team identities remain available for activity reports and Git author matching, including shared category identities. Existing Jira data is retained locally but no longer appears in the UI.
 
 **Generate report** (sidebar, above AI toolkit) reads each project's local git history for a date range, which starts as the last 7 days. It fetches remotes first, then shows every author with commit counts, matched to your Team members by email or noreply username. Choose the people and repositories to include and expand any repository to see the commits and files behind the report. Your installed Claude Code CLI then fills your template (editable, saved on this machine, resettable to the default) from commit messages and file names. Without Claude you get a plain activity list. Reports are not saved, so copy the markdown before leaving the page.
 

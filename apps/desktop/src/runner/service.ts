@@ -29,7 +29,7 @@ import { resolveExecution } from "./execution-config";
 import { readEvents } from "./events";
 import { browseFolders } from "./folders";
 import {
-  listCategoryGitAccess, listProjectGitAccess, putCategoryGitAccess,
+  listCategoryGitAccess, listProjectGitAccess, getCategoryGitAccessToken, getProjectGitAccessToken, putCategoryGitAccess,
   putProjectGitAccess, addGitHost, removeGitHost, getLatestPipelines, listGitHosts, deleteCategoryGitAccess, deleteProjectGitAccess,
   listBranchPipelines, deleteBranch, renameBranch,
   getBranchPipelineDetail, getBranchJobErrors, retryBranchJobs,
@@ -37,9 +37,15 @@ import {
 import { getPullRequest, listPullRequests, submitPullRequestReview } from "./pull-requests";
 import { claudeAnswer, claudeReview } from "./claude-review";
 import {
-  addMember, createJiraIssue, deleteJiraConfig, getJiraConfig, linkMemberJira, listJiraProjects,
-  listMembers, putJiraConfig, removeMember, searchJiraUsers,
+  createJiraIssue, deleteJiraConfig, getJiraConfig, linkMemberJira, listJiraProjects,
+  putJiraConfig, searchJiraUsers,
 } from "./jira";
+import { addMember, listMembers, removeMember } from "./team-members";
+import {
+  addDevPortalMember, checkDevPortalConnection, createDevPortalIssue, createDevPortalProject, deleteDevPortalConfig,
+  getDevPortalConfig, linkDevPortalProject, listDevPortalMembers, listDevPortalProjects,
+  listDevPortalRoles, listDevPortalUsers, putDevPortalConfig, unlinkDevPortalProject,
+} from "./dev-portal";
 import { setLogin } from "./login";
 import { listenLocal } from "./transport";
 import { RemoteWatcher, remoteFetcher } from "./remote-watch";
@@ -415,6 +421,14 @@ export async function serve() {
         const p = methods.list_project_git_access.parse(raw);
         return listProjectGitAccess(store, p.projectId);
       }
+      case "get_category_git_access_token": {
+        const p = methods.get_category_git_access_token.parse(raw);
+        return getCategoryGitAccessToken(store, p.category, p.provider);
+      }
+      case "get_project_git_access_token": {
+        const p = methods.get_project_git_access_token.parse(raw);
+        return getProjectGitAccessToken(store, p.projectId, p.provider);
+      }
       case "put_category_git_access": {
         const p = methods.put_category_git_access.parse(raw);
         return putCategoryGitAccess(store, p.category, p.provider, p.token);
@@ -434,6 +448,38 @@ export async function serve() {
       case "list_members": {
         const p = methods.list_members.parse(raw);
         return listMembers(store, p);
+      }
+      case "get_dev_portal_config":
+        return getDevPortalConfig(store);
+      case "put_dev_portal_config":
+        return putDevPortalConfig(store, methods.put_dev_portal_config.parse(raw));
+      case "delete_dev_portal_config":
+        return deleteDevPortalConfig(store);
+      case "check_dev_portal_connection":
+        return checkDevPortalConnection(store);
+      case "list_dev_portal_projects":
+        return listDevPortalProjects(store);
+      case "create_dev_portal_project":
+        return createDevPortalProject(store, methods.create_dev_portal_project.parse(raw).name);
+      case "link_dev_portal_project": {
+        const p = methods.link_dev_portal_project.parse(raw);
+        return linkDevPortalProject(store, p.projectId, p.remoteId);
+      }
+      case "unlink_dev_portal_project":
+        return unlinkDevPortalProject(store, methods.unlink_dev_portal_project.parse(raw).projectId);
+      case "list_dev_portal_users":
+        return listDevPortalUsers(store);
+      case "list_dev_portal_roles":
+        return listDevPortalRoles(store);
+      case "list_dev_portal_members":
+        return listDevPortalMembers(store, methods.list_dev_portal_members.parse(raw).projectId);
+      case "add_dev_portal_member": {
+        const p = methods.add_dev_portal_member.parse(raw);
+        return addDevPortalMember(store, p.projectId, p.userId, p.roleId);
+      }
+      case "create_dev_portal_issue": {
+        const p = methods.create_dev_portal_issue.parse(raw);
+        return createDevPortalIssue(store, p.projectId, p);
       }
       case "add_member": {
         const p = methods.add_member.parse(raw);
