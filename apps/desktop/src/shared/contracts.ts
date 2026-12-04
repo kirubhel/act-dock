@@ -204,10 +204,13 @@ export const memberSchema = z.object({
 export type Member = z.infer<typeof memberSchema>;
 export type MemberList = { members: Member[]; category?: string };
 export const devPortalConfigSchema = z.object({ baseUrl: z.string().optional(), tokenConfigured: z.boolean() });
-export const devPortalProjectSchema = z.object({ id: z.string(), name: z.string() });
+export const devPortalProjectSchema = z.object({
+  id: z.string(), name: z.string(), description: z.string().optional(), groupId: z.string().optional(),
+  subGroupId: z.string().optional(), repositoryUrl: z.string().optional(), isActive: z.boolean().optional(),
+});
 export const devPortalUserSchema = z.object({ id: z.string(), name: z.string(), email: z.string().optional() });
 export const devPortalRoleSchema = z.object({ id: z.string(), name: z.string() });
-export const devPortalMemberSchema = z.object({ userId: z.string(), name: z.string(), email: z.string().optional(), roleName: z.string().optional() });
+export const devPortalMemberSchema = z.object({ userId: z.string(), name: z.string(), email: z.string().optional(), roleName: z.string().optional(), memberId: z.string().optional() });
 export const devPortalTaskSchema = z.object({
   id: z.string(), key: z.string().optional(), title: z.string(), status: z.string(), priority: z.string().optional(), type: z.string().optional(),
   projectId: z.string(), projectName: z.string().optional(),
@@ -215,6 +218,28 @@ export const devPortalTaskSchema = z.object({
   dueDate: z.string().optional(), createdAt: z.string().optional(), updatedAt: z.string().optional(), commentCount: z.number().optional(),
 });
 export const devPortalIssueSchema = z.object({ id: z.string(), key: z.string().optional(), url: z.string().optional() });
+export const devPortalProjectDetailSchema = devPortalProjectSchema.extend({
+  description: z.string().optional(), groupId: z.string().optional(), subGroupId: z.string().optional(),
+  repositoryUrl: z.string().optional(), isActive: z.boolean().optional(), visibility: z.string().optional(), memberCount: z.number().optional(),
+});
+export const devPortalGroupSchema = z.object({
+  id: z.string(), name: z.string(), description: z.string().optional(), isActive: z.boolean().optional(),
+  projectCount: z.number().optional(), subGroupCount: z.number().optional(),
+});
+export const devPortalSubGroupSchema = devPortalGroupSchema.extend({ groupId: z.string().optional(), parentSubGroupId: z.string().optional() });
+export const devPortalTaskDetailSchema = devPortalTaskSchema.extend({
+  description: z.string().optional(), resolutionNotes: z.string().optional(),
+  comments: z.array(z.object({
+    id: z.string(), author: z.string(), email: z.string().optional(), content: z.string(),
+    createdAt: z.string().optional(), edited: z.boolean().optional(),
+  })),
+  history: z.array(z.object({ from: z.string(), to: z.string(), by: z.string().optional(), reason: z.string().optional(), at: z.string().optional() })),
+  attachments: z.array(z.object({ id: z.string(), fileName: z.string() })),
+});
+export type DevPortalProjectDetail = z.infer<typeof devPortalProjectDetailSchema>;
+export type DevPortalGroup = z.infer<typeof devPortalGroupSchema>;
+export type DevPortalSubGroup = z.infer<typeof devPortalSubGroupSchema>;
+export type DevPortalTaskDetail = z.infer<typeof devPortalTaskDetailSchema>;
 export type DevPortalConfig = z.infer<typeof devPortalConfigSchema>;
 export type DevPortalProject = z.infer<typeof devPortalProjectSchema>;
 export type DevPortalUser = z.infer<typeof devPortalUserSchema>;
@@ -599,7 +624,42 @@ export const methods = {
   delete_dev_portal_config: z.object({}).optional(),
   check_dev_portal_connection: z.object({}).optional(),
   list_dev_portal_projects: z.object({}).optional(),
-  create_dev_portal_project: z.object({ name: z.string().trim().min(1).max(63) }),
+  create_dev_portal_project: z.object({
+    name: z.string().trim().min(1).max(63), description: z.string().trim().max(2000).optional(),
+    groupId: z.string().min(1).optional(), subGroupId: z.string().min(1).optional(),
+    repositoryUrl: z.string().trim().max(2048).optional(), visibility: z.enum(["Private", "Public"]).optional(),
+  }),
+  get_dev_portal_project: z.object({ remoteId: z.string().min(1) }),
+  update_dev_portal_project: z.object({
+    remoteId: z.string().min(1), name: z.string().trim().min(1).max(63).optional(),
+    description: z.string().trim().max(2000).nullable().optional(), repositoryUrl: z.string().trim().max(2048).nullable().optional(),
+    isActive: z.boolean().optional(), groupId: z.string().nullable().optional(), subGroupId: z.string().nullable().optional(),
+  }),
+  delete_dev_portal_project: z.object({ remoteId: z.string().min(1) }),
+  move_dev_portal_project: z.object({ remoteId: z.string().min(1), groupId: z.string().min(1).optional(), subGroupId: z.string().min(1).optional() }),
+  remove_dev_portal_member: z.object({ projectId: z.string().optional(), remoteId: z.string().min(1).optional(), userId: z.string().min(1) }).refine(onePortalTarget, "Choose a local project or a Dev Portal project."),
+  set_dev_portal_member_role: z.object({ projectId: z.string().optional(), remoteId: z.string().min(1).optional(), userId: z.string().min(1), roleId: z.string().min(1) }).refine(onePortalTarget, "Choose a local project or a Dev Portal project."),
+  invite_dev_portal_member: z.object({ projectId: z.string().optional(), remoteId: z.string().min(1).optional(), email: z.string().trim().max(254), roleId: z.string().min(1) }).refine(onePortalTarget, "Choose a local project or a Dev Portal project."),
+  list_dev_portal_groups: z.object({}).optional(),
+  create_dev_portal_group: z.object({ name: z.string().trim().min(1).max(100), description: z.string().trim().max(2000).optional() }),
+  update_dev_portal_group: z.object({ id: z.string().min(1), name: z.string().trim().min(1).max(100).optional(), description: z.string().trim().max(2000).optional() }),
+  delete_dev_portal_group: z.object({ id: z.string().min(1) }),
+  list_dev_portal_subgroups: z.object({ groupId: z.string().min(1).optional() }).default({}),
+  create_dev_portal_subgroup: z.object({
+    groupId: z.string().min(1), name: z.string().trim().min(1).max(100), description: z.string().trim().max(2000).optional(),
+    parentSubGroupId: z.string().min(1).optional(),
+  }),
+  update_dev_portal_subgroup: z.object({ id: z.string().min(1), name: z.string().trim().min(1).max(100).optional(), description: z.string().trim().max(2000).optional() }),
+  delete_dev_portal_subgroup: z.object({ id: z.string().min(1) }),
+  get_dev_portal_task: z.object({ id: z.string().min(1) }),
+  update_dev_portal_task: z.object({
+    id: z.string().min(1), title: z.string().trim().min(1).max(255).optional(), description: z.string().max(10000).nullable().optional(),
+    priority: z.string().trim().min(1).max(40).optional(), type: z.string().trim().min(1).max(40).optional(),
+    assignedTo: z.string().nullable().optional(), dueDate: z.string().max(40).nullable().optional(),
+  }),
+  set_dev_portal_task_status: z.object({ id: z.string().min(1), status: z.string().trim().min(1).max(50), reason: z.string().trim().max(2000).optional() }),
+  add_dev_portal_task_comment: z.object({ id: z.string().min(1), content: z.string().trim().min(1).max(10000) }),
+  delete_dev_portal_task: z.object({ id: z.string().min(1) }),
   link_dev_portal_project: z.object({ projectId: z.string(), remoteId: z.string().min(1) }),
   unlink_dev_portal_project: z.object({ projectId: z.string() }),
   list_dev_portal_users: z.object({}).optional(),
@@ -832,6 +892,26 @@ export type Results = Omit<ExecutionResults, "patch_settings"> & {
   list_dev_portal_members: DevPortalMember[];
   add_dev_portal_member: DevPortalMember[];
   create_dev_portal_issue: DevPortalIssue;
+  get_dev_portal_project: DevPortalProjectDetail;
+  update_dev_portal_project: DevPortalProjectDetail;
+  delete_dev_portal_project: { unlinked: string[] };
+  move_dev_portal_project: DevPortalProjectDetail;
+  remove_dev_portal_member: DevPortalMember[];
+  set_dev_portal_member_role: DevPortalMember[];
+  invite_dev_portal_member: null;
+  list_dev_portal_groups: DevPortalGroup[];
+  create_dev_portal_group: DevPortalGroup;
+  update_dev_portal_group: DevPortalGroup[];
+  delete_dev_portal_group: DevPortalGroup[];
+  list_dev_portal_subgroups: DevPortalSubGroup[];
+  create_dev_portal_subgroup: DevPortalSubGroup;
+  update_dev_portal_subgroup: DevPortalSubGroup[];
+  delete_dev_portal_subgroup: DevPortalSubGroup[];
+  get_dev_portal_task: DevPortalTaskDetail;
+  update_dev_portal_task: DevPortalTaskDetail;
+  set_dev_portal_task_status: DevPortalTaskDetail;
+  add_dev_portal_task_comment: DevPortalTaskDetail;
+  delete_dev_portal_task: null;
   list_dev_portal_tasks: DevPortalTask[];
   publish_dev_portal_project: Project;
   add_member: MemberList;
@@ -1083,6 +1163,26 @@ export const responses = {
   list_dev_portal_members: z.array(devPortalMemberSchema),
   add_dev_portal_member: z.array(devPortalMemberSchema),
   create_dev_portal_issue: devPortalIssueSchema,
+  get_dev_portal_project: devPortalProjectDetailSchema,
+  update_dev_portal_project: devPortalProjectDetailSchema,
+  delete_dev_portal_project: z.object({ unlinked: z.array(z.string()) }),
+  move_dev_portal_project: devPortalProjectDetailSchema,
+  remove_dev_portal_member: z.array(devPortalMemberSchema),
+  set_dev_portal_member_role: z.array(devPortalMemberSchema),
+  invite_dev_portal_member: z.null(),
+  list_dev_portal_groups: z.array(devPortalGroupSchema),
+  create_dev_portal_group: devPortalGroupSchema,
+  update_dev_portal_group: z.array(devPortalGroupSchema),
+  delete_dev_portal_group: z.array(devPortalGroupSchema),
+  list_dev_portal_subgroups: z.array(devPortalSubGroupSchema),
+  create_dev_portal_subgroup: devPortalSubGroupSchema,
+  update_dev_portal_subgroup: z.array(devPortalSubGroupSchema),
+  delete_dev_portal_subgroup: z.array(devPortalSubGroupSchema),
+  get_dev_portal_task: devPortalTaskDetailSchema,
+  update_dev_portal_task: devPortalTaskDetailSchema,
+  set_dev_portal_task_status: devPortalTaskDetailSchema,
+  add_dev_portal_task_comment: devPortalTaskDetailSchema,
+  delete_dev_portal_task: z.null(),
   list_dev_portal_tasks: z.array(devPortalTaskSchema),
   publish_dev_portal_project: projectSchema,
   add_member: z.object({ members: z.array(memberSchema), category: z.string().optional() }),

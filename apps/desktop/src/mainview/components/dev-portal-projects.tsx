@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { Boxes, Folder, FolderUp, RefreshCw } from "lucide-react";
+import { Boxes, Folder, FolderUp, Plus, RefreshCw } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { api } from "@/lib/api";
@@ -8,6 +8,9 @@ import { linkedLocalProjects, unlinkedLocalProjects } from "@/lib/dev-portal-pro
 import { fail } from "./common";
 import { PortalTeam } from "./dev-portal-team";
 import { DevPortalTasks } from "./dev-portal-tasks";
+import { CreateDevPortalProjectDialog } from "./create-dev-portal-project";
+import { DevPortalGroups } from "./dev-portal-groups";
+import { PortalProjectSettings } from "./dev-portal-project-settings";
 
 /** Local folders that are not in Dev Portal yet, each with a one-click "add", so Act Dock projects can be published there. */
 function AddLocalProjects({ projects, onAdded }: { projects: Project[]; onAdded: (project: Project) => void }) {
@@ -55,7 +58,7 @@ function AddLocalProjects({ projects, onAdded }: { projects: Project[]; onAdded:
   );
 }
 
-export function DevPortalProjectsView({ projects, selected, localProjects, baseUrl, loading, error, onSelect, onOpenLocal, onOpenSettings, onRefresh, onProjectLinked }: {
+export function DevPortalProjectsView({ projects, selected, localProjects, baseUrl, loading, error, onSelect, onOpenLocal, onOpenSettings, onRefresh, onProjectLinked, onProjectsChanged }: {
   projects: DevPortalProject[];
   selected: string | null;
   localProjects: Project[];
@@ -68,8 +71,11 @@ export function DevPortalProjectsView({ projects, selected, localProjects, baseU
   onRefresh: () => void;
   /** A local project was created in, and linked to, Dev Portal. */
   onProjectLinked: (project: Project) => void;
+  /** A portal project was deleted, so local folders that were linked to it changed. */
+  onProjectsChanged: () => void;
 }) {
   const [reloads, setReloads] = useState(0);
+  const [creating, setCreating] = useState(false);
   const project = projects.find((item) => item.id === selected);
   const linked = project ? linkedLocalProjects(localProjects, project.id, baseUrl) : [];
   const missing = baseUrl ? unlinkedLocalProjects(localProjects, baseUrl) : [];
@@ -79,10 +85,14 @@ export function DevPortalProjectsView({ projects, selected, localProjects, baseU
         <h1 className="text-xl font-semibold">{project?.name || "Dev Portal projects"}</h1>
         <p className="field-help">{project ? `Dev Portal project ID: ${project.id}` : "Projects available through your Dev Portal connection."}</p>
       </div>
-      <Button size="sm" variant="outline" disabled={loading} onClick={() => { setReloads((n) => n + 1); onRefresh(); }}>
-        <RefreshCw className={`size-3.5 ${loading ? "animate-spin" : ""}`} /> Refresh
-      </Button>
+      <div className="flex gap-2">
+        {baseUrl && <Button size="sm" onClick={() => setCreating(true)}><Plus className="size-3.5" /> New project</Button>}
+        <Button size="sm" variant="outline" disabled={loading} onClick={() => { setReloads((n) => n + 1); onRefresh(); }}>
+          <RefreshCw className={`size-3.5 ${loading ? "animate-spin" : ""}`} /> Refresh
+        </Button>
+      </div>
     </header>
+    {creating && <CreateDevPortalProjectDialog onClose={() => setCreating(false)} onCreated={(created) => { onRefresh(); onSelect(created.id); }} />}
     {error && <p className="form-error" role="alert">{error}</p>}
     {!baseUrl && <div className="border border-border rounded-lg p-4 space-y-3">
       <p className="text-sm">Connect Matrix Dev Portal to see its projects here.</p>
@@ -100,9 +110,12 @@ export function DevPortalProjectsView({ projects, selected, localProjects, baseU
         </section>
         <DevPortalTasks projects={projects} selected={project.id} refreshKey={reloads} />
         <PortalTeam key={project.id} target={{ remoteId: project.id }} />
+        <PortalProjectSettings key={`settings:${project.id}`} remoteId={project.id} onChanged={onRefresh}
+          onDeleted={() => { onSelect(null); onRefresh(); onProjectsChanged(); }} />
       </>
       : <>
         <DevPortalTasks projects={projects} selected={null} refreshKey={reloads} />
+        <DevPortalGroups onChanged={onRefresh} />
         <AddLocalProjects projects={missing} onAdded={(added) => { onProjectLinked(added); onRefresh(); }} />
         {projects.length > 0 && <section className="space-y-2">
           <h2 className="text-sm font-medium">Projects</h2>
@@ -112,6 +125,6 @@ export function DevPortalProjectsView({ projects, selected, localProjects, baseU
           </Button>)}
         </section>}
       </>)}
-    {baseUrl && <Button size="sm" variant="ghost" onClick={onOpenSettings}>Manage connection and create projects</Button>}
+    {baseUrl && <Button size="sm" variant="ghost" onClick={onOpenSettings}>Manage connection</Button>}
   </div>;
 }

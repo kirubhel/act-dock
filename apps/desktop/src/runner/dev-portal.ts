@@ -5,10 +5,13 @@ import { Store } from "./store";
 
 type StoredConfig = { baseUrl: string } & Credential;
 export type PortalConfig = { baseUrl?: string; tokenConfigured: boolean };
-export type PortalProject = { id: string; name: string };
+export type PortalProject = {
+  id: string; name: string; description?: string; groupId?: string; subGroupId?: string; repositoryUrl?: string; isActive?: boolean;
+};
 export type PortalUser = { id: string; name: string; email?: string };
 export type PortalRole = { id: string; name: string };
-export type PortalMember = { userId: string; name: string; email?: string; roleName?: string };
+/** `memberId` is the portal's own membership record, which removing a member or changing a role is addressed by. */
+export type PortalMember = { userId: string; name: string; email?: string; roleName?: string; memberId?: string };
 export type PortalIssue = { id: string; key?: string; url?: string };
 /** One task as the portal lists it. `status` is the portal's own word (ToDo, InProgress, Closed…), kept as it came. */
 export type PortalTask = {
@@ -58,7 +61,8 @@ export function deleteDevPortalConfig(store: Store): null {
   return null;
 }
 
-async function portalResponse(store: Store, path: string, init: { method?: "GET" | "POST"; body?: unknown; maxBytes?: number } = {}): Promise<{ data: unknown; meta?: unknown }> {
+export type PortalMethod = "GET" | "POST" | "PUT" | "PATCH" | "DELETE";
+export async function portalResponse(store: Store, path: string, init: { method?: PortalMethod; body?: unknown; maxBytes?: number } = {}): Promise<{ data: unknown; meta?: unknown }> {
   const c = stored(store), token = c && decryptToken(store, c);
   if (!c || !token) throw new AppError("PORTAL_NOT_CONFIGURED", "Connect Dev Portal in General settings first.");
   let response: Response;
@@ -74,7 +78,7 @@ async function portalResponse(store: Store, path: string, init: { method?: "GET"
     throw new AppError("PORTAL_REDIRECT", "Dev Portal redirected the request. Check the API URL.");
   if (response.status === 401) throw new AppError("PORTAL_UNAUTHORIZED", "Dev Portal rejected the access token.");
   if (response.status === 403) throw new AppError("PORTAL_FORBIDDEN", "The access token lacks permission for this Dev Portal action.");
-  if (response.status === 409) throw new AppError("PORTAL_CONFLICT", "This user may already be a project member. Refresh the member list.");
+  if (response.status === 409) throw new AppError("PORTAL_CONFLICT", "Dev Portal reports a conflict: the item may already exist. Refresh and try again.");
   if (response.status === 429) throw new AppError("PORTAL_RATE_LIMITED", "Dev Portal is rate limiting requests. Try again later.");
   if (!response.ok) throw new AppError("PORTAL_REQUEST_FAILED", `Dev Portal returned HTTP ${response.status}.`);
   const reader = response.body?.getReader();
@@ -103,9 +107,9 @@ async function portalResponse(store: Store, path: string, init: { method?: "GET"
     throw new AppError("PORTAL_REQUEST_FAILED", "Dev Portal reported an error.");
   return { data: Object.hasOwn(envelope, "data") ? envelope.data : parsed, meta: envelope.meta };
 }
-const portalRequest = async (store: Store, path: string, init: { method?: "GET" | "POST"; body?: unknown } = {}) =>
+export const portalRequest = async (store: Store, path: string, init: { method?: PortalMethod; body?: unknown } = {}) =>
   (await portalResponse(store, path, init)).data;
-function records(value: unknown): Record<string, unknown>[] {
+export function records(value: unknown): Record<string, unknown>[] {
   const list = Array.isArray(value) ? value
     : value && typeof value === "object" && Array.isArray((value as { items?: unknown }).items)
       ? (value as { items: unknown[] }).items : null;
@@ -113,21 +117,27 @@ function records(value: unknown): Record<string, unknown>[] {
     throw new AppError("PORTAL_RESPONSE_INVALID", "Dev Portal returned an unexpected list format.");
   return list as Record<string, unknown>[];
 }
-function requiredString(value: unknown, label: string): string {
+export function requiredString(value: unknown, label: string): string {
   if (typeof value !== "string" || !value.trim())
     throw new AppError("PORTAL_RESPONSE_INVALID", `Dev Portal returned a record without ${label}.`);
   return value;
 }
-const optionalString = (value: unknown) => typeof value === "string" && value ? value : undefined;
-const hasNext = (meta: unknown) => !!meta && typeof meta === "object" && (meta as { hasNextPage?: unknown }).hasNextPage === true;
+export const optionalString = (value: unknown) => typeof value === "string" && value ? value : undefined;
+export const hasNext = (meta: unknown) => !!meta && typeof meta === "object" && (meta as { hasNextPage?: unknown }).hasNextPage === true;
 
+export const portalProject = (p: Record<string, unknown>): PortalProject => ({
+  id: requiredString(p.id, "project ID"), name: requiredString(p.name, "project name"),
+  ...(optionalString(p.description) ? { description: optionalString(p.description) } : {}),
+  ...(optionalString(p.groupId) ? { groupId: optionalString(p.groupId) } : {}),
+  ...(optionalString(p.subGroupId) ? { subGroupId: optionalString(p.subGroupId) } : {}),
+  ...(optionalString(p.repositoryUrl) ? { repositoryUrl: optionalString(p.repositoryUrl) } : {}),
+  ...(typeof p.isActive === "boolean" ? { isActive: p.isActive } : {}),
+});
 export async function listDevPortalProjects(store: Store): Promise<PortalProject[]> {
   const projects: PortalProject[] = [];
   for (let page = 1; page <= 100; page++) {
     const response = await portalResponse(store, page === 1 ? "/projects" : `/projects?page=${page}&pageSize=20`);
-    projects.push(...records(response.data).map((p) => ({
-      id: requiredString(p.id, "project ID"), name: requiredString(p.name, "project name"),
-    })));
+    projects.push(...records(response.data).map(portalProject));
     if (!hasNext(response.meta)) break;
   }
   return projects;
@@ -135,13 +145,21 @@ export async function listDevPortalProjects(store: Store): Promise<PortalProject
 export async function checkDevPortalConnection(store: Store) {
   return { connected: true as const, projectCount: (await listDevPortalProjects(store)).length };
 }
-export async function createDevPortalProject(store: Store, name: string): Promise<PortalProject> {
+export type NewPortalProject = { description?: string; groupId?: string; subGroupId?: string; repositoryUrl?: string; visibility?: "Private" | "Public" };
+export async function createDevPortalProject(store: Store, name: string, extra: NewPortalProject = {}): Promise<PortalProject> {
   const cleanName = name.trim();
   if (!cleanName || cleanName.length > 63)
     throw new AppError("PORTAL_PROJECT_NAME_INVALID", "Enter a project name of 1 to 63 characters.");
-  const data = await portalRequest(store, "/projects", { method: "POST", body: { name: cleanName } });
+  const data = await portalRequest(store, "/projects", { method: "POST", body: {
+    name: cleanName,
+    ...Object.fromEntries(Object.entries(extra).filter(([, v]) => v !== undefined && v !== "")),
+  } });
   const id = typeof data === "string" ? data : data && typeof data === "object" ? (data as { id?: unknown }).id : undefined;
-  return { id: requiredString(id, "project ID"), name: cleanName };
+  return { id: requiredString(id, "project ID"), name: cleanName,
+    ...(extra.description ? { description: extra.description } : {}),
+    ...(extra.groupId ? { groupId: extra.groupId } : {}),
+    ...(extra.subGroupId ? { subGroupId: extra.subGroupId } : {}),
+    ...(extra.repositoryUrl ? { repositoryUrl: extra.repositoryUrl } : {}) };
 }
 export async function linkDevPortalProject(store: Store, projectId: string, remoteId: string): Promise<Project> {
   store.project(projectId);
@@ -201,7 +219,7 @@ export async function listDevPortalRoles(store: Store): Promise<PortalRole[]> {
   return roles;
 }
 /** Resolves a member call to a portal project ID. A local folder must still be linked to the connection in use; a portal ID is used as given. */
-function resolveTarget(store: Store, target: MemberTarget): { remoteId: string; local?: Project & { devPortalProjectId: string }; verify: () => void } {
+export function resolveTarget(store: Store, target: MemberTarget): { remoteId: string; local?: Project & { devPortalProjectId: string }; verify: () => void } {
   if (typeof target !== "string") {
     if (!stored(store)) throw new AppError("PORTAL_NOT_CONFIGURED", "Connect Dev Portal in General settings first.");
     return { remoteId: target.remoteId, verify: () => {} };
@@ -220,6 +238,7 @@ export async function listDevPortalMembers(store: Store, target: MemberTarget): 
       name: requiredString(m.userName ?? m.name, "member name"),
       ...(optionalString(m.userEmail ?? m.email) ? { email: optionalString(m.userEmail ?? m.email) } : {}),
       ...(optionalString(m.roleName) ? { roleName: optionalString(m.roleName) } : {}),
+      ...(optionalString(m.id) ? { memberId: optionalString(m.id) } : {}),
     })));
     if (!hasNext(response.meta)) break;
   }
@@ -245,14 +264,7 @@ export async function addDevPortalMember(store: Store, target: MemberTarget, use
     userId: user.id, name: user.name, ...(user.email ? { email: user.email } : {}), roleName: role.name,
   }]);
 }
-/**
- * Tasks across every project this token can see, or one portal project. The portal returns them unpaged, so a
- * generous size cap is allowed. Statuses are not interpreted here: the portal's own words reach the caller.
- */
-export async function listDevPortalTasks(store: Store, remoteId?: string): Promise<PortalTask[]> {
-  const query = remoteId ? `?projectId=${encodeURIComponent(remoteId)}` : "";
-  const response = await portalResponse(store, `/issues${query}`, { maxBytes: 16 * 1024 * 1024 });
-  return records(response.data).map((i) => ({
+export const portalTask = (i: Record<string, unknown>): PortalTask => ({
     id: requiredString(i.id, "task ID"),
     title: requiredString(i.title, "task title"),
     status: requiredString(i.status, "task status"),
@@ -268,7 +280,15 @@ export async function listDevPortalTasks(store: Store, remoteId?: string): Promi
     ...(optionalString(i.createdAt) ? { createdAt: optionalString(i.createdAt) } : {}),
     ...(optionalString(i.updatedAt) ? { updatedAt: optionalString(i.updatedAt) } : {}),
     ...(typeof i.commentCount === "number" ? { commentCount: i.commentCount } : {}),
-  }));
+});
+/**
+ * Tasks across every project this token can see, or one portal project. The portal returns them unpaged, so a
+ * generous size cap is allowed. Statuses are not interpreted here: the portal's own words reach the caller.
+ */
+export async function listDevPortalTasks(store: Store, remoteId?: string): Promise<PortalTask[]> {
+  const query = remoteId ? `?projectId=${encodeURIComponent(remoteId)}` : "";
+  const response = await portalResponse(store, `/issues${query}`, { maxBytes: 16 * 1024 * 1024 });
+  return records(response.data).map(portalTask);
 }
 /** Creates a portal project named after a local folder and links the folder to it, so the two stay together. */
 export async function publishDevPortalProject(store: Store, projectId: string): Promise<Project> {

@@ -5,6 +5,7 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { api } from "@/lib/api";
 import { fail } from "./common";
+import { CreateDevPortalProjectDialog } from "./create-dev-portal-project";
 import type { DevPortalConfig, DevPortalProject } from "../../shared/contracts";
 
 export function DevPortalConnection({ onChanged }: { onChanged: () => void }) {
@@ -12,7 +13,7 @@ export function DevPortalConnection({ onChanged }: { onChanged: () => void }) {
   const [baseUrl, setBaseUrl] = useState("");
   const [token, setToken] = useState("");
   const [projects, setProjects] = useState<DevPortalProject[]>([]);
-  const [projectName, setProjectName] = useState("");
+  const [creating, setCreating] = useState(false);
   const [loadingProjects, setLoadingProjects] = useState(false);
   const [busy, setBusy] = useState(false);
   const [status, setStatus] = useState("");
@@ -45,14 +46,6 @@ export function DevPortalConnection({ onChanged }: { onChanged: () => void }) {
     const next = await api("list_dev_portal_projects");
     setProjects(next);
     setStatus(`Connected · ${next.length} project${next.length === 1 ? "" : "s"} available`);
-  });
-  const createProject = () => void run(async () => {
-    const created = await api("create_dev_portal_project", { name: projectName });
-    setProjectName("");
-    setStatus(`Created ${created.name}. Link it from a local project's Team & Dev Portal settings.`);
-    await refreshProjects();
-    onChanged();
-    toast.success("Dev Portal project created");
   });
   const disconnect = () => void run(async () => {
     await api("delete_dev_portal_config");
@@ -88,11 +81,9 @@ export function DevPortalConnection({ onChanged }: { onChanged: () => void }) {
       {projects.map((project) => <div key={project.id} className="text-sm flex justify-between gap-3">
         <span>{project.name}</span><span className="mono text-muted-foreground truncate">{project.id}</span>
       </div>)}
-      <div className="flex gap-2">
-        <Input aria-label="New Dev Portal project name" value={projectName} maxLength={63} placeholder="New project name"
-          onChange={(event) => setProjectName(event.target.value)} />
-        <Button size="sm" disabled={busy || !projectName.trim()} onClick={createProject}>Create project</Button>
-      </div>
+      <Button size="sm" disabled={busy} onClick={() => setCreating(true)}>New project…</Button>
+      {creating && <CreateDevPortalProjectDialog onClose={() => setCreating(false)}
+        onCreated={(created) => { setStatus(`Created ${created.name}. Link it from a local project's Team & Dev Portal settings.`); void refreshProjects(); onChanged(); }} />}
     </div>}
     {error && <p className="form-error" role="alert">{error}</p>}
   </div>;

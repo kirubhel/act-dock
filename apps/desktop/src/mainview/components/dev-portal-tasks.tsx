@@ -6,6 +6,7 @@ import { Input } from "@/components/ui/input";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { api } from "@/lib/api";
 import { Empty, fail } from "./common";
+import { DevPortalTaskDialog } from "./dev-portal-task-dialog";
 import {
   filterTasks, groupByProject, isOverdue, isPending, matchingTasks, sortTasks, statusLabel, taskPhase, type TaskFilter,
 } from "@/lib/dev-portal-tasks";
@@ -22,11 +23,12 @@ const dayLabel = (iso?: string) => {
   return date && !Number.isNaN(date.getTime()) ? date.toLocaleDateString(undefined, { month: "short", day: "numeric" }) : "";
 };
 
-function TaskRow({ task }: { task: DevPortalTask }) {
+function TaskRow({ task, onOpen }: { task: DevPortalTask; onOpen: (task: DevPortalTask) => void }) {
   const phase = taskPhase(task.status), overdue = isOverdue(task), due = dayLabel(task.dueDate);
   return (
     <li className="flex items-start gap-3 py-2 border-t border-border/60 first:border-t-0">
-      <div className="min-w-0 flex-1 space-y-0.5">
+      <button type="button" className="min-w-0 flex-1 space-y-0.5 text-left rounded-sm hover:bg-muted/50 focus-visible:outline focus-visible:outline-2 -mx-1 px-1"
+        aria-label={`Open task ${task.key ?? ""} ${task.title}`.replace(/\s+/g, " ")} onClick={() => onOpen(task)}>
         <p className={`text-sm ${phase === "done" ? "text-muted-foreground line-through" : ""}`}>
           {task.key && <span className="mono text-xs text-muted-foreground mr-2">{task.key}</span>}{task.title}
         </p>
@@ -36,7 +38,7 @@ function TaskRow({ task }: { task: DevPortalTask }) {
           {due && <span className={overdue ? "text-destructive font-medium" : ""}>{overdue ? "Overdue · " : "Due "}{due}</span>}
           {!!task.commentCount && <span className="inline-flex items-center gap-1"><MessageSquare className="size-3" />{task.commentCount}</span>}
         </p>
-      </div>
+      </button>
       {task.priority && <Badge variant="outline">{task.priority}</Badge>}
       <Badge variant={phaseTone[phase]}>{statusLabel(task.status)}</Badge>
     </li>
@@ -55,6 +57,8 @@ export function DevPortalTasks({ projects, selected, refreshKey }: { projects: D
   const [project, setProject] = useState(ALL);
   const [text, setText] = useState("");
   const [collapsed, setCollapsed] = useState<Set<string>>(new Set());
+  const [opened, setOpened] = useState<DevPortalTask | null>(null);
+  const [changes, setChanges] = useState(0);
 
   useEffect(() => {
     let current = true;
@@ -64,7 +68,7 @@ export function DevPortalTasks({ projects, selected, refreshKey }: { projects: D
       .catch((e) => { if (current) { setTasks(null); setError(fail(e)); } })
       .finally(() => { if (current) setLoading(false); });
     return () => { current = false; };
-  }, [selected, refreshKey]);
+  }, [selected, refreshKey, changes]);
   // Switching project page starts from a clean filter, so one page's search never hides another's tasks.
   useEffect(() => { setProject(ALL); setText(""); setCollapsed(new Set()); }, [selected]);
 
@@ -110,7 +114,7 @@ export function DevPortalTasks({ projects, selected, refreshKey }: { projects: D
           description={tasks.length === 0 ? "Dev Portal returned no tasks for this connection." : "Try another status, project or search."} icon={<ListTodo className="size-6" />} />
       )}
       {selected
-        ? shown.length > 0 && <ul>{sortTasks(shown).map((t) => <TaskRow key={t.id} task={t} />)}</ul>
+        ? shown.length > 0 && <ul>{sortTasks(shown).map((t) => <TaskRow key={t.id} task={t} onOpen={setOpened} />)}</ul>
         : groups.map((g) => {
           const closed = collapsed.has(g.projectId);
           return (
@@ -120,10 +124,11 @@ export function DevPortalTasks({ projects, selected, refreshKey }: { projects: D
                 <span className="truncate">{g.name}</span>
                 <span className="ml-auto field-help font-normal">{g.pending} pending · {g.tasks.length} shown</span>
               </button>
-              {!closed && <ul className="px-3 pb-1">{g.tasks.map((t) => <TaskRow key={t.id} task={t} />)}</ul>}
+              {!closed && <ul className="px-3 pb-1">{g.tasks.map((t) => <TaskRow key={t.id} task={t} onOpen={setOpened} />)}</ul>}
             </div>
           );
         })}
+      {opened && <DevPortalTaskDialog task={opened} onClose={() => setOpened(null)} onChanged={() => setChanges((n) => n + 1)} />}
     </section>
   );
 }

@@ -46,6 +46,12 @@ import {
   getDevPortalConfig, linkDevPortalProject, listDevPortalMembers, listDevPortalProjects,
   listDevPortalRoles, listDevPortalTasks, listDevPortalUsers, publishDevPortalProject, putDevPortalConfig, unlinkDevPortalProject,
 } from "./dev-portal";
+import {
+  addDevPortalTaskComment, createDevPortalGroup, createDevPortalSubGroup, deleteDevPortalGroup, deleteDevPortalProject,
+  deleteDevPortalSubGroup, deleteDevPortalTask, getDevPortalProject, getDevPortalTask, inviteDevPortalMember,
+  listDevPortalGroups, listDevPortalSubGroups, moveDevPortalProject, removeDevPortalMember, setDevPortalMemberRole,
+  setDevPortalTaskStatus, updateDevPortalGroup, updateDevPortalProject, updateDevPortalSubGroup, updateDevPortalTask,
+} from "./dev-portal-actions";
 import { setLogin } from "./login";
 import { listenLocal } from "./transport";
 import { RemoteWatcher, remoteFetcher } from "./remote-watch";
@@ -459,8 +465,10 @@ export async function serve() {
         return checkDevPortalConnection(store);
       case "list_dev_portal_projects":
         return listDevPortalProjects(store);
-      case "create_dev_portal_project":
-        return createDevPortalProject(store, methods.create_dev_portal_project.parse(raw).name);
+      case "create_dev_portal_project": {
+        const { name, ...extra } = methods.create_dev_portal_project.parse(raw);
+        return createDevPortalProject(store, name, extra);
+      }
       case "link_dev_portal_project": {
         const p = methods.link_dev_portal_project.parse(raw);
         return linkDevPortalProject(store, p.projectId, p.remoteId);
@@ -483,6 +491,66 @@ export async function serve() {
         return listDevPortalTasks(store, methods.list_dev_portal_tasks.parse(raw).remoteId);
       case "publish_dev_portal_project":
         return publishDevPortalProject(store, methods.publish_dev_portal_project.parse(raw).projectId);
+      case "get_dev_portal_project":
+        return getDevPortalProject(store, methods.get_dev_portal_project.parse(raw).remoteId);
+      case "update_dev_portal_project": {
+        const { remoteId, ...edit } = methods.update_dev_portal_project.parse(raw);
+        return updateDevPortalProject(store, remoteId, edit);
+      }
+      case "delete_dev_portal_project":
+        return deleteDevPortalProject(store, methods.delete_dev_portal_project.parse(raw).remoteId);
+      case "move_dev_portal_project": {
+        const { remoteId, ...to } = methods.move_dev_portal_project.parse(raw);
+        return moveDevPortalProject(store, remoteId, to);
+      }
+      case "remove_dev_portal_member": {
+        const p = methods.remove_dev_portal_member.parse(raw);
+        return removeDevPortalMember(store, p.projectId ?? { remoteId: p.remoteId! }, p.userId);
+      }
+      case "set_dev_portal_member_role": {
+        const p = methods.set_dev_portal_member_role.parse(raw);
+        return setDevPortalMemberRole(store, p.projectId ?? { remoteId: p.remoteId! }, p.userId, p.roleId);
+      }
+      case "invite_dev_portal_member": {
+        const p = methods.invite_dev_portal_member.parse(raw);
+        return inviteDevPortalMember(store, p.projectId ?? { remoteId: p.remoteId! }, p.email, p.roleId);
+      }
+      case "list_dev_portal_groups":
+        return listDevPortalGroups(store);
+      case "create_dev_portal_group":
+        return createDevPortalGroup(store, methods.create_dev_portal_group.parse(raw));
+      case "update_dev_portal_group": {
+        const { id, ...edit } = methods.update_dev_portal_group.parse(raw);
+        return updateDevPortalGroup(store, id, edit);
+      }
+      case "delete_dev_portal_group":
+        return deleteDevPortalGroup(store, methods.delete_dev_portal_group.parse(raw).id);
+      case "list_dev_portal_subgroups":
+        return listDevPortalSubGroups(store, methods.list_dev_portal_subgroups.parse(raw).groupId);
+      case "create_dev_portal_subgroup":
+        return createDevPortalSubGroup(store, methods.create_dev_portal_subgroup.parse(raw));
+      case "update_dev_portal_subgroup": {
+        const { id, ...edit } = methods.update_dev_portal_subgroup.parse(raw);
+        return updateDevPortalSubGroup(store, id, edit);
+      }
+      case "delete_dev_portal_subgroup":
+        return deleteDevPortalSubGroup(store, methods.delete_dev_portal_subgroup.parse(raw).id);
+      case "get_dev_portal_task":
+        return getDevPortalTask(store, methods.get_dev_portal_task.parse(raw).id);
+      case "update_dev_portal_task": {
+        const { id, ...edit } = methods.update_dev_portal_task.parse(raw);
+        return updateDevPortalTask(store, id, edit);
+      }
+      case "set_dev_portal_task_status": {
+        const p = methods.set_dev_portal_task_status.parse(raw);
+        return setDevPortalTaskStatus(store, p.id, p.status, p.reason);
+      }
+      case "add_dev_portal_task_comment": {
+        const p = methods.add_dev_portal_task_comment.parse(raw);
+        return addDevPortalTaskComment(store, p.id, p.content);
+      }
+      case "delete_dev_portal_task":
+        return deleteDevPortalTask(store, methods.delete_dev_portal_task.parse(raw).id);
       case "create_dev_portal_issue": {
         const p = methods.create_dev_portal_issue.parse(raw);
         return createDevPortalIssue(store, p.projectId, p);

@@ -64,3 +64,12 @@ export function isOverdue(task: DevPortalTask, now = new Date()): boolean {
   const due = new Date(task.dueDate);
   return !Number.isNaN(due.getTime()) && due.getTime() < now.getTime();
 }
+
+/** The statuses the portal's workflow uses. A task can hold another word, so that one is offered too and never silently replaced. */
+export const TASK_STATUSES = ["ToDo", "Open", "Assigned", "InProgress", "Resolved", "Verified", "Closed", "Reopened"];
+export const statusChoices = (current: string) =>
+  TASK_STATUSES.some((s) => s.toLowerCase() === current.toLowerCase()) ? TASK_STATUSES : [current, ...TASK_STATUSES];
+
+/** A date input holds YYYY-MM-DD; the portal wants a date-time. The reverse trims a stored date-time back to its day. */
+export const dueDateToPortal = (day: string) => (day ? `${day}T00:00:00Z` : null);
+export const dueDateToInput = (due?: string) => (due && /^\d{4}-\d{2}-\d{2}/.test(due) ? due.slice(0, 10) : "");

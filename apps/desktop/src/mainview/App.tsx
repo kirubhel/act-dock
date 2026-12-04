@@ -1373,6 +1373,7 @@ function Workspace() {
               loading={portalLoading} error={portalError} onSelect={setSelectedPortal}
               onOpenLocal={selectProject} onRefresh={() => void refreshPortalProjects()}
               onProjectLinked={(linked) => setProjects((previous) => previous.map((item) => (item.id === linked.id ? linked : item)))}
+              onProjectsChanged={() => void refresh()}
               onOpenSettings={() => { setSettingsTab("general"); setView("settings"); }} />
           </ScrollArea>
         )}

@@ -29,3 +29,27 @@ The Dev Portal page shows tasks for one project, or for every project grouped by
 Members of a portal project can be listed and added from its page by the portal project ID, with or without a linked local folder. A local identity is mirrored only when a folder is linked.
 
 "Add to Dev Portal" creates a portal project named after the local folder (at most 63 characters) and links the folder. It refuses when the portal already has a project with that name, so no duplicate is created; link the folder to the existing project instead.
+
+## Project, group and task actions
+
+Source: [`docs/devportal/api-reference.md`](../devportal/api-reference.md), which lists paths and descriptions but no request or response bodies. Bodies below come from the older backend source and are **not yet verified against the deployed API**. The portal's `PUT` endpoints replace the whole record, so Act Dock reads the record first and sends it back with only the requested fields changed.
+
+| Action in Act Dock | Endpoint | Body sent | Confidence |
+| --- | --- | --- | --- |
+| New project (name, description, group, subgroup, repository) | `POST /projects` | `{name, description?, groupId?, subGroupId?, repositoryUrl?}` | Older backend |
+| Edit project, set active | `GET` then `PUT /projects/{id}` | full record with the change | Older backend |
+| Move project | `POST /projects/{id}/move` | `{groupId?, subGroupId?}` | **Guess**: the older backend has no move endpoint |
+| Delete project | `DELETE /projects/{id}` | none | Reference doc. Linked local folders are unlinked |
+| Remove member | `DELETE /projects/{id}/members/{memberId}` | none | Older backend. `memberId` is the membership `id` from the member list, not the user ID |
+| Change member role | `PUT /projects/{id}/members/{memberId}/role` | `{roleId}` | **Guess**: the older group-level body was `{newRole}` |
+| Invite by email | `POST /projects/{id}/invite` | `{nodeType: "project", email, roleId}` | Older backend |
+| Groups and subgroups: list, create, rename, delete | `/groups`, `/subgroups` | `{name, description?}`, subgroups add `groupId` and `parentSubGroupId?` | Older backend |
+| Task detail | `GET /issues/{id}` | none | Older backend (`IssueDetailResponse`) |
+| Edit task | `GET` then `PUT /issues/{id}` | `{title, description, priority, type, assignedTo, dueDate}` | Older backend |
+| Change task status | `PUT /issues/{id}/status` | `{status, reason?}` | Older backend |
+| Comment on task | `POST /issues/{id}/comments` | `{content}` | Older backend |
+| Delete task | `DELETE /issues/{id}` | none | Reference doc |
+
+Not implemented: project integration settings (Sentry, Slack) and the Slack test, project and group sharing, issue attachments, Kanban view, and everything in the reference outside projects, groups, subgroups, members and issues (authentication and 2FA, users, roles administration, builds and releases, feedback, conversations, work reports, notifications, search, storage, Sentry, audit logs, dynamic settings). The settings and sharing bodies are not documented anywhere available here.
+
+Every guess above fails visibly: the portal's error reaches the person at the action that sent it, and nothing is changed locally. Confirm the two guessed bodies against the deployed API before relying on them.

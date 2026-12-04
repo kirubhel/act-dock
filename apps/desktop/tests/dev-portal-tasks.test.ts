@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { filterTasks, groupByProject, isOverdue, matchingTasks, sortTasks, statusLabel, taskPhase } from "../src/mainview/lib/dev-portal-tasks";
+import { dueDateToInput, dueDateToPortal, filterTasks, groupByProject, isOverdue, matchingTasks, sortTasks, statusChoices, statusLabel, taskPhase } from "../src/mainview/lib/dev-portal-tasks";
 import type { DevPortalTask } from "../src/shared/contracts";
 
 const task = (id: string, projectId: string, status: string, extra: Partial<DevPortalTask> = {}): DevPortalTask => ({ id, title: `Task ${id}`, projectId, status, ...extra });
@@ -44,4 +44,18 @@ test("only a pending task can be overdue", () => {
   expect(isOverdue(task("2", "p", "Closed", { dueDate: "2026-12-09T00:00:00Z" }), now)).toBe(false);
   expect(isOverdue(task("3", "p", "ToDo", { dueDate: "2026-12-11T00:00:00Z" }), now)).toBe(false);
   expect(isOverdue(task("4", "p", "ToDo"), now)).toBe(false);
+});
+
+test("a task's own status is offered even when the workflow list lacks it", () => {
+  expect(statusChoices("inprogress")).not.toContain("inprogress");
+  expect(statusChoices("Blocked")[0]).toBe("Blocked");
+  expect(statusChoices("Blocked")).toContain("Closed");
+});
+
+test("due dates round-trip between the date input and the portal", () => {
+  expect(dueDateToPortal("2026-12-10")).toBe("2026-12-10T00:00:00Z");
+  expect(dueDateToPortal("")).toBeNull();
+  expect(dueDateToInput("2026-12-10T00:00:00Z")).toBe("2026-12-10");
+  expect(dueDateToInput(undefined)).toBe("");
+  expect(dueDateToInput("soon")).toBe("");
 });
