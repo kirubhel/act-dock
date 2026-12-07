@@ -5,19 +5,18 @@ import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
 import { api } from "@/lib/api";
 import { fail } from "./common";
-import { dueDateToPortal, statusLabel } from "@/lib/dev-portal-tasks";
-import type { DevPortalChange } from "../../shared/contracts";
+import { dueDateToPortal } from "@/lib/dev-portal-tasks";
+import { describeAskChange, projectChangeRequest } from "@/lib/dev-portal-ask-proposals";
+import type { DevPortalChange, Project } from "../../shared/contracts";
 
 type Message = { role: "user" | "claude"; text: string };
 type Proposal = { change: DevPortalChange; picked: boolean; state: "waiting" | "saving" | "saved" | "failed"; error?: string };
 
-const describe = (c: DevPortalChange) => c.kind === "create"
-  ? { title: `New task: ${c.title}`, detail: [c.projectName, c.priority, c.type, c.description] }
-  : { title: `Update ${c.key ?? "task"}: ${c.taskTitle}`, detail: [c.projectName,
-    c.status && `status → ${statusLabel(c.status)}`, c.title && `title → ${c.title}`,
-    c.priority && `priority → ${c.priority}`, c.dueDate && `due → ${c.dueDate}`] };
-
 async function save(c: DevPortalChange) {
+  if (c.kind === "project") {
+    await api("update_dev_portal_project", projectChangeRequest(c));
+    return;
+  }
   if (c.kind === "create") {
     await api("create_dev_portal_issue", { remoteId: c.projectId, title: c.title, priority: c.priority, type: c.type,
       ...(c.description ? { description: c.description } : {}) });
@@ -30,8 +29,11 @@ async function save(c: DevPortalChange) {
 }
 
 /** Plain-language questions and requests about Dev Portal. Claude only proposes; Confirm is what saves. */
-export function DevPortalAsk({ remoteId, onChanged }: { remoteId?: string; onChanged: () => void }) {
+export function DevPortalAsk({ remoteId, localProjects, portalConnected, onChanged }: {
+  remoteId?: string; localProjects: Project[]; portalConnected: boolean; onChanged: () => void;
+}) {
   const [question, setQuestion] = useState("");
+  const [localProjectId, setLocalProjectId] = useState("");
   const [messages, setMessages] = useState<Message[]>([]);
   const [proposals, setProposals] = useState<Proposal[]>([]);
   const [skipped, setSkipped] = useState(0);
@@ -44,7 +46,8 @@ export function DevPortalAsk({ remoteId, onChanged }: { remoteId?: string; onCha
     if (!asked || busy) return;
     setBusy("asking"); setError("");
     try {
-      const reply = await api("ask_dev_portal", { question: asked, history: messages.slice(-10), ...(remoteId ? { remoteId } : {}) });
+      const reply = await api("ask_dev_portal", { question: asked, history: messages.slice(-10),
+        ...(remoteId ? { remoteId } : {}), ...(localProjectId ? { localProjectId } : {}) });
       setMessages((prev) => [...prev, { role: "user", text: asked }, { role: "claude", text: reply.answer.slice(0, 12000) }]);
       setProposals(reply.changes.map((change) => ({ change, picked: true, state: "waiting" })));
       setSkipped(reply.skipped);
@@ -69,20 +72,28 @@ export function DevPortalAsk({ remoteId, onChanged }: { remoteId?: string; onCha
   }
 
   return (
-    <section className="border border-border rounded-lg p-4 space-y-3" aria-label="Ask about Dev Portal">
+    <section className="border border-border rounded-lg p-4 space-y-3" aria-label="Ask about local projects and Dev Portal">
       <div className="flex items-center justify-between gap-2">
         <h2 className="text-sm font-medium flex items-center gap-2"><Sparkles className="size-4" />Ask</h2>
         {messages.length > 0 && <Button size="sm" variant="ghost" disabled={!!busy}
           onClick={() => { setMessages([]); setProposals([]); setSkipped(0); setError(""); }}>Clear</Button>}
       </div>
-      <p className="field-help">Check tasks or ask for changes in your own words. Uses Claude Code on this computer, which sends your portal project and task text to Claude. Nothing is saved until you confirm.</p>
+      <p className="field-help">Ask about saved local projects, source files, commits and Dev Portal tasks. Claude Code receives the local files it inspects and portal data when connected. Portal changes are saved only after you confirm.</p>
+      <label className="text-sm flex items-center gap-2">Local scope
+        <select className="h-8 rounded-md border border-input bg-background px-2" value={localProjectId}
+          disabled={!!busy} onChange={(event) => { setLocalProjectId(event.target.value); setMessages([]); setProposals([]); }}>
+          <option value="">All local projects</option>
+          {localProjects.map((project) => <option key={project.id} value={project.id}>{project.name}</option>)}
+        </select>
+      </label>
+      {!portalConnected && <p className="field-help">Dev Portal is disconnected. Local project questions still work.</p>}
       {messages.length > 0 && <div className="space-y-2 max-h-80 overflow-y-auto" role="log">
         {messages.map((m, i) => <p key={i} className={`text-sm whitespace-pre-wrap break-words ${m.role === "user" ? "font-medium" : "text-muted-foreground"}`}>{m.text}</p>)}
       </div>}
       {proposals.length > 0 && <div className="space-y-2 border border-border/70 rounded-md p-3">
         <ul className="space-y-2">
           {proposals.map((p, i) => {
-            const { title, detail } = describe(p.change);
+            const { title, detail } = describeAskChange(p.change);
             return <li key={i}>
               <label className="flex items-start gap-2 text-sm">
                 <input type="checkbox" className="mt-1" checked={p.picked} disabled={!!busy || p.state === "saved"}

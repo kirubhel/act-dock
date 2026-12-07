@@ -240,6 +240,8 @@ export const devPortalChangeSchema = z.discriminatedUnion("kind", [
   z.object({ kind: z.literal("create"), projectId: z.string(), projectName: z.string(), title: z.string(), description: z.string().optional(), priority: z.string(), type: z.string() }),
   z.object({ kind: z.literal("update"), taskId: z.string(), projectName: z.string(), taskTitle: z.string(), key: z.string().optional(),
     status: z.string().optional(), title: z.string().optional(), priority: z.string().optional(), dueDate: z.string().optional() }),
+  z.object({ kind: z.literal("project"), localProjectId: z.string(), localProjectName: z.string(),
+    projectId: z.string(), projectName: z.string(), description: z.string().optional(), repositoryUrl: z.string().optional() }),
 ]);
 export const devPortalAnswerSchema = z.object({ answer: z.string(), changes: z.array(devPortalChangeSchema), skipped: z.number() });
 export type DevPortalChange = z.infer<typeof devPortalChangeSchema>;
@@ -678,6 +680,7 @@ export const methods = {
   publish_dev_portal_project: z.object({ projectId: z.string() }),
   ask_dev_portal: z.object({
     question: z.string().trim().min(1).max(4000), remoteId: z.string().min(1).optional(),
+    localProjectId: z.string().min(1).optional(),
     history: z.array(z.object({ role: z.enum(["user", "claude"]), text: z.string().max(12000) })).max(20).default([]),
   }),
   create_dev_portal_issue: z.object({

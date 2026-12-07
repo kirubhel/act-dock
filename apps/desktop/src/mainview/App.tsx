@@ -947,7 +947,7 @@ function Workspace() {
                         : view === "report"
                           ? "Generate report"
                           : view === "dev-portal"
-                            ? portalProjects.find((item) => item.id === selectedPortal)?.name || "Dev Portal projects"
+                            ? portalProjects.find((item) => item.id === selectedPortal)?.name || "Projects"
                           : "Settings"}
             </strong>
           </div>

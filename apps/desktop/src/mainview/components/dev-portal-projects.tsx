@@ -86,8 +86,8 @@ export function DevPortalProjectsView({ projects, selected, localProjects, baseU
   return <div className="page-content page-wide @container space-y-5">
     <header className="flex items-start justify-between gap-4">
       <div>
-        <h1 className="text-xl font-semibold">{project?.name || "Dev Portal projects"}</h1>
-        <p className="field-help">{project ? `Dev Portal project ID: ${project.id}` : "Projects available through your Dev Portal connection."}</p>
+        <h1 className="text-xl font-semibold">{project?.name || "Projects"}</h1>
+        <p className="field-help">{project ? `Dev Portal project ID: ${project.id}` : "Ask about saved local projects and connected Dev Portal projects."}</p>
       </div>
       <div className="flex gap-2">
         {baseUrl && <Button size="sm" onClick={() => setCreating(true)}><Plus className="size-3.5" /> New project</Button>}
@@ -98,15 +98,19 @@ export function DevPortalProjectsView({ projects, selected, localProjects, baseU
     </header>
     {creating && <CreateDevPortalProjectDialog onClose={() => setCreating(false)} onCreated={(created) => { onRefresh(); onSelect(created.id); }} />}
     {error && <p className="form-error" role="alert">{error}</p>}
-    {!baseUrl && <div className="border border-border rounded-lg p-4 space-y-3">
-      <p className="text-sm">Connect Matrix Dev Portal to see its projects here.</p>
-      <Button size="sm" onClick={onOpenSettings}>Open connection settings</Button>
-    </div>}
+    {!baseUrl && <>
+      <DevPortalAsk key="ask:local" localProjects={localProjects} portalConnected={false} onChanged={() => setReloads((n) => n + 1)} />
+      <div className="border border-border rounded-lg p-4 space-y-3">
+        <p className="text-sm">Connect Matrix Dev Portal to see its projects and tasks here.</p>
+        <Button size="sm" onClick={onOpenSettings}>Open connection settings</Button>
+      </div>
+    </>}
     {baseUrl && !loading && !error && projects.length === 0 && <p className="field-help">No projects are visible to this connection.</p>}
     {baseUrl && (project
       ? <div className={columns}>
         <div className="min-w-0 space-y-5">
-          <DevPortalAsk key={`ask:${project.id}`} remoteId={project.id} onChanged={() => setReloads((n) => n + 1)} />
+          <DevPortalAsk key={`ask:${project.id}`} remoteId={project.id} localProjects={localProjects}
+            portalConnected={!error} onChanged={() => { setReloads((n) => n + 1); onRefresh(); }} />
           <DevPortalTasks projects={projects} selected={project.id} refreshKey={reloads} />
         </div>
         <div className="min-w-0 space-y-5">
@@ -118,13 +122,14 @@ export function DevPortalProjectsView({ projects, selected, localProjects, baseU
             </Button>)}
         </section>
         <PortalTeam key={project.id} target={{ remoteId: project.id }} />
-        <PortalProjectSettings key={`settings:${project.id}`} remoteId={project.id} onChanged={onRefresh}
+        <PortalProjectSettings key={`settings:${project.id}:${reloads}`} remoteId={project.id} onChanged={onRefresh}
           onDeleted={() => { onSelect(null); onRefresh(); onProjectsChanged(); }} />
         </div>
       </div>
       : <div className={columns}>
         <div className="min-w-0 space-y-5">
-          <DevPortalAsk key="ask:all" onChanged={() => setReloads((n) => n + 1)} />
+          <DevPortalAsk key="ask:all" localProjects={localProjects} portalConnected={!error}
+            onChanged={() => { setReloads((n) => n + 1); onRefresh(); }} />
           <DevPortalTasks projects={projects} selected={null} refreshKey={reloads} />
         </div>
         <div className="min-w-0 space-y-5">
