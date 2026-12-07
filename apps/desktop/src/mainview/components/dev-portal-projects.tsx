@@ -82,7 +82,7 @@ export function DevPortalProjectsView({ projects, selected, localProjects, baseU
   const [creating, setCreating] = useState(false);
   const project = projects.find((item) => item.id === selected);
   const linked = project ? linkedLocalProjects(localProjects, project.id, baseUrl) : [];
-  const missing = baseUrl ? unlinkedLocalProjects(localProjects, baseUrl) : [];
+  const missing = baseUrl && !loading && !error ? unlinkedLocalProjects(localProjects, baseUrl, projects) : [];
   return <div className="page-content page-wide @container space-y-5">
     <header className="flex items-start justify-between gap-4">
       <div>
