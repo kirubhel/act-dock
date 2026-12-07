@@ -46,6 +46,7 @@ import {
   getDevPortalConfig, linkDevPortalProject, listDevPortalMembers, listDevPortalProjects,
   listDevPortalRoles, listDevPortalTasks, listDevPortalUsers, publishDevPortalProject, putDevPortalConfig, unlinkDevPortalProject,
 } from "./dev-portal";
+import { askDevPortal } from "./dev-portal-ask";
 import {
   addDevPortalTaskComment, createDevPortalGroup, createDevPortalSubGroup, deleteDevPortalGroup, deleteDevPortalProject,
   deleteDevPortalSubGroup, deleteDevPortalTask, getDevPortalProject, getDevPortalTask, inviteDevPortalMember,
@@ -551,9 +552,11 @@ export async function serve() {
       }
       case "delete_dev_portal_task":
         return deleteDevPortalTask(store, methods.delete_dev_portal_task.parse(raw).id);
+      case "ask_dev_portal":
+        return askDevPortal(store, methods.ask_dev_portal.parse(raw));
       case "create_dev_portal_issue": {
         const p = methods.create_dev_portal_issue.parse(raw);
-        return createDevPortalIssue(store, p.projectId, p);
+        return createDevPortalIssue(store, p.remoteId ? { remoteId: p.remoteId } : p.projectId!, p);
       }
       case "add_member": {
         const p = methods.add_member.parse(raw);

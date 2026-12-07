@@ -8,6 +8,7 @@ import { linkedLocalProjects, unlinkedLocalProjects } from "@/lib/dev-portal-pro
 import { fail } from "./common";
 import { PortalTeam } from "./dev-portal-team";
 import { DevPortalTasks } from "./dev-portal-tasks";
+import { DevPortalAsk } from "./dev-portal-ask";
 import { CreateDevPortalProjectDialog } from "./create-dev-portal-project";
 import { DevPortalGroups } from "./dev-portal-groups";
 import { PortalProjectSettings } from "./dev-portal-project-settings";
@@ -58,6 +59,9 @@ function AddLocalProjects({ projects, onAdded }: { projects: Project[]; onAdded:
   );
 }
 
+/** Two columns once the page itself, not the window, is wide enough; the sidebar can be resized. */
+const columns = "grid items-start gap-5 @4xl:grid-cols-[minmax(0,3fr)_minmax(0,2fr)]";
+
 export function DevPortalProjectsView({ projects, selected, localProjects, baseUrl, loading, error, onSelect, onOpenLocal, onOpenSettings, onRefresh, onProjectLinked, onProjectsChanged }: {
   projects: DevPortalProject[];
   selected: string | null;
@@ -79,7 +83,7 @@ export function DevPortalProjectsView({ projects, selected, localProjects, baseU
   const project = projects.find((item) => item.id === selected);
   const linked = project ? linkedLocalProjects(localProjects, project.id, baseUrl) : [];
   const missing = baseUrl ? unlinkedLocalProjects(localProjects, baseUrl) : [];
-  return <div className="page-content space-y-5">
+  return <div className="page-content page-wide @container space-y-5">
     <header className="flex items-start justify-between gap-4">
       <div>
         <h1 className="text-xl font-semibold">{project?.name || "Dev Portal projects"}</h1>
@@ -100,7 +104,12 @@ export function DevPortalProjectsView({ projects, selected, localProjects, baseU
     </div>}
     {baseUrl && !loading && !error && projects.length === 0 && <p className="field-help">No projects are visible to this connection.</p>}
     {baseUrl && (project
-      ? <>
+      ? <div className={columns}>
+        <div className="min-w-0 space-y-5">
+          <DevPortalAsk key={`ask:${project.id}`} remoteId={project.id} onChanged={() => setReloads((n) => n + 1)} />
+          <DevPortalTasks projects={projects} selected={project.id} refreshKey={reloads} />
+        </div>
+        <div className="min-w-0 space-y-5">
         <section className="border border-border rounded-lg p-4 space-y-3">
           <h2 className="text-sm font-medium">Linked local folders</h2>
           {linked.length === 0 ? <p className="field-help">No local folders are linked. Open a local project’s Team & Dev Portal settings to link it.</p> :
@@ -108,13 +117,17 @@ export function DevPortalProjectsView({ projects, selected, localProjects, baseU
               <Folder className="size-4" /> {local.name}
             </Button>)}
         </section>
-        <DevPortalTasks projects={projects} selected={project.id} refreshKey={reloads} />
         <PortalTeam key={project.id} target={{ remoteId: project.id }} />
         <PortalProjectSettings key={`settings:${project.id}`} remoteId={project.id} onChanged={onRefresh}
           onDeleted={() => { onSelect(null); onRefresh(); onProjectsChanged(); }} />
-      </>
-      : <>
-        <DevPortalTasks projects={projects} selected={null} refreshKey={reloads} />
+        </div>
+      </div>
+      : <div className={columns}>
+        <div className="min-w-0 space-y-5">
+          <DevPortalAsk key="ask:all" onChanged={() => setReloads((n) => n + 1)} />
+          <DevPortalTasks projects={projects} selected={null} refreshKey={reloads} />
+        </div>
+        <div className="min-w-0 space-y-5">
         <DevPortalGroups onChanged={onRefresh} />
         <AddLocalProjects projects={missing} onAdded={(added) => { onProjectLinked(added); onRefresh(); }} />
         {projects.length > 0 && <section className="space-y-2">
@@ -124,7 +137,8 @@ export function DevPortalProjectsView({ projects, selected, localProjects, baseU
             <span className="min-w-0"><span className="block truncate">{item.name}</span><span className="block mono text-xs text-muted-foreground truncate">{item.id}</span></span>
           </Button>)}
         </section>}
-      </>)}
+        </div>
+      </div>)}
     {baseUrl && <Button size="sm" variant="ghost" onClick={onOpenSettings}>Manage connection</Button>}
   </div>;
 }

@@ -890,6 +890,9 @@
   padding: 42px 48px 60px;
   margin: 0 auto;
 }
+.page-content.page-wide {
+  max-width: none;
+}
 .page-heading {
   margin-bottom: 34px;
 }

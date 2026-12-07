@@ -302,15 +302,15 @@ export async function publishDevPortalProject(store: Store, projectId: string): 
   const created = await createDevPortalProject(store, name);
   return linkDevPortalProject(store, projectId, created.id);
 }
-export async function createDevPortalIssue(store: Store, projectId: string, input: {
+export async function createDevPortalIssue(store: Store, target: MemberTarget, input: {
   title: string; description?: string; priority: string; type: string; assignedTo?: string;
 }): Promise<PortalIssue> {
-  const project = linkedProject(store, projectId);
-  if (input.assignedTo && !(await listDevPortalMembers(store, projectId)).some((m) => m.userId === input.assignedTo))
+  const { remoteId, verify } = resolveTarget(store, target);
+  if (input.assignedTo && !(await listDevPortalMembers(store, target)).some((m) => m.userId === input.assignedTo))
     throw new AppError("PORTAL_ASSIGNEE_NOT_MEMBER", "Assign the task to a current member of the linked Dev Portal project.");
-  assertLinkUnchanged(store, project);
+  verify();
   const data = await portalRequest(store, "/issues", { method: "POST", body: {
-    projectId: project.devPortalProjectId, title: input.title,
+    projectId: remoteId, title: input.title,
     ...(input.description ? { description: input.description } : {}),
     priority: input.priority, type: input.type,
     ...(input.assignedTo ? { assignedTo: input.assignedTo } : {}),
