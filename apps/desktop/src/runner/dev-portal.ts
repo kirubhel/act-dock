@@ -80,7 +80,12 @@ export async function portalResponse(store: Store, path: string, init: { method?
   if (response.status === 403) throw new AppError("PORTAL_FORBIDDEN", "The access token lacks permission for this Dev Portal action.");
   if (response.status === 409) throw new AppError("PORTAL_CONFLICT", "Dev Portal reports a conflict: the item may already exist. Refresh and try again.");
   if (response.status === 429) throw new AppError("PORTAL_RATE_LIMITED", "Dev Portal is rate limiting requests. Try again later.");
-  if (!response.ok) throw new AppError("PORTAL_REQUEST_FAILED", `Dev Portal returned HTTP ${response.status}.`);
+  if (!response.ok) {
+    // The portal explains refusals as problem+json; "404" alone does not say what it could not find.
+    const problem = await response.json().catch(() => null) as { detail?: unknown; title?: unknown; message?: unknown } | null;
+    const reason = optionalString(problem?.detail) ?? optionalString(problem?.message) ?? optionalString(problem?.title);
+    throw new AppError("PORTAL_REQUEST_FAILED", `Dev Portal returned HTTP ${response.status}${reason ? `: ${reason.slice(0, 300)}` : "."}`);
+  }
   const reader = response.body?.getReader();
   const decoder = new TextDecoder();
   let raw = "", bytes = 0;
@@ -207,7 +212,7 @@ export async function listDevPortalRoles(store: Store): Promise<PortalRole[]> {
     let response: Awaited<ReturnType<typeof portalResponse>>;
     try { response = await portalResponse(store, page === 1 ? "/roles" : `/roles?page=${page}&pageSize=20`); }
     catch (error) {
-      if (error instanceof AppError && error.message === "Dev Portal returned HTTP 404.")
+      if (error instanceof AppError && error.message.startsWith("Dev Portal returned HTTP 404"))
         throw new AppError("PORTAL_ROLES_UNAVAILABLE", "The Dev Portal roles endpoint is unavailable. Member assignment requires a supported roles API.");
       throw error;
     }

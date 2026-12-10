@@ -199,3 +199,10 @@ test("a 409 is reported as a conflict, not as a member problem", async () => {
     await expect(createDevPortalGroup(store, { name: "Core" })).rejects.toThrow("conflict");
   });
 });
+
+test("a refused write carries the portal's own reason", async () => {
+  await withStore(async (store) => {
+    globalThis.fetch = (async () => Response.json({ title: "Not Found", detail: "Role not found." }, { status: 404 })) as unknown as typeof fetch;
+    await expect(inviteDevPortalMember(store, { remoteId: "p1" }, "a@example.com", "r1")).rejects.toThrow("HTTP 404: Role not found.");
+  });
+});

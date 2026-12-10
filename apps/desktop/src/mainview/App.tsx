@@ -672,6 +672,12 @@ function Workspace() {
                                   onClick={() => selectProject(p)}
                                   tooltip={p.path}
                                 >
+                                  {portalConfig.tokenConfigured && (() => {
+                                    const linked = !!p.devPortalProjectId && p.devPortalBaseUrl === portalConfig.baseUrl;
+                                    const label = linked ? "Linked to Dev Portal" : "Not linked to Dev Portal";
+                                    return <span role="img" aria-label={label} title={label}
+                                      className={`size-1.5 shrink-0 rounded-full ${linked ? "bg-blue-500" : "bg-red-500"}`} />;
+                                  })()}
                                   <Folder
                                     className={
                                       isGroupCategory

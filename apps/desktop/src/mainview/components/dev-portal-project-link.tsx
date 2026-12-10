@@ -8,16 +8,22 @@ import type { DevPortalProject, Project } from "../../shared/contracts";
 
 export function DevPortalProjectLink({ project, onSaved }: { project: Project; onSaved: (project: Project) => void }) {
   const [projects, setProjects] = useState<DevPortalProject[]>([]);
+  const [taken, setTaken] = useState<Set<string>>(new Set());
   const [selected, setSelected] = useState(project.devPortalProjectId || "");
   const [baseUrl, setBaseUrl] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   useEffect(() => { setSelected(project.devPortalProjectId || ""); }, [project.id, project.devPortalProjectId]);
   useEffect(() => {
-    void Promise.all([api("get_dev_portal_config"), api("list_dev_portal_projects")])
-      .then(([config, nextProjects]) => { setBaseUrl(config.baseUrl || ""); setProjects(nextProjects); })
+    void Promise.all([api("get_dev_portal_config"), api("list_dev_portal_projects"), api("list_projects")])
+      .then(([config, nextProjects, localProjects]) => {
+        setBaseUrl(config.baseUrl || "");
+        setProjects(nextProjects);
+        setTaken(new Set(localProjects.flatMap((p) => p.id !== project.id && p.devPortalProjectId && p.devPortalBaseUrl === config.baseUrl ? [p.devPortalProjectId] : [])));
+      })
       .catch((e) => setError(fail(e)));
-  }, []);
+  }, [project.id]);
+  const available = projects.filter((p) => !taken.has(p.id));
   const needsRelink = !!project.devPortalProjectId && !!baseUrl && project.devPortalBaseUrl !== baseUrl;
   async function run(action: () => Promise<Project>, message: string) {
     setBusy(true); setError("");
@@ -32,9 +38,10 @@ export function DevPortalProjectLink({ project, onSaved }: { project: Project; o
     </div>
     {project.devPortalProjectId && !needsRelink && <p className="field-help">Linked to {projects.find((p) => p.id === project.devPortalProjectId)?.name || project.devPortalProjectId}</p>}
     {needsRelink && <p className="form-error">The Dev Portal connection changed. Choose and link this project again before managing members or tasks.</p>}
-    {projects.length > 0 && <Select value={selected} onValueChange={setSelected}>
+    {projects.length > 0 && available.length === 0 && <p className="field-help">Every Dev Portal project is already linked to another folder.</p>}
+    {available.length > 0 && <Select value={selected} onValueChange={setSelected}>
       <SelectTrigger aria-label="Dev Portal project"><SelectValue placeholder="Choose a Dev Portal project" /></SelectTrigger>
-      <SelectContent>{projects.map((p) => <SelectItem key={p.id} value={p.id}>{p.name} ({p.id})</SelectItem>)}</SelectContent>
+      <SelectContent>{available.map((p) => <SelectItem key={p.id} value={p.id}>{p.name} ({p.id})</SelectItem>)}</SelectContent>
     </Select>}
     <div className="flex gap-2">
       <Button size="sm" disabled={busy || !selected || (selected === project.devPortalProjectId && !needsRelink)}
