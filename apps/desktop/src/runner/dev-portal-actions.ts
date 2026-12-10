@@ -1,6 +1,6 @@
 import { AppError } from "../shared/contracts";
 import {
-  getDevPortalConfig, hasNext, listDevPortalMembers, optionalString, portalProject, portalRequest, portalResponse, portalTask,
+  getDevPortalConfig, hasNext, listDevPortalMembers, listDevPortalRoles, optionalString, portalProject, portalRequest, portalResponse, portalTask,
   records, requiredString, resolveTarget, type MemberTarget, type PortalMember, type PortalProject, type PortalTask,
 } from "./dev-portal";
 import { Store } from "./store";
@@ -98,7 +98,10 @@ export async function removeDevPortalMember(store: Store, target: MemberTarget, 
 }
 export async function setDevPortalMemberRole(store: Store, target: MemberTarget, userId: string, roleId: string): Promise<PortalMember[]> {
   const { remoteId, member } = await membership(store, target, userId);
-  await portalRequest(store, `/projects/${enc(remoteId)}/members/${enc(member.memberId)}/role`, { method: "PUT", body: { roleId } });
+  const role = (await listDevPortalRoles(store)).find((r) => r.id === roleId);
+  if (!role) throw new AppError("PORTAL_ROLE_MISSING", "Select a Dev Portal role from the list.");
+  // shortcut: sends both spellings because this body is unverified, keep only the one the portal reads once confirmed
+  await portalRequest(store, `/projects/${enc(remoteId)}/members/${enc(member.memberId)}/role`, { method: "PUT", body: { role: role.name, roleId } });
   return listDevPortalMembers(store, target);
 }
 /** Invites someone who has no portal account yet (or whom the user list does not show) by email. */

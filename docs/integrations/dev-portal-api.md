@@ -8,7 +8,7 @@ Source supplied for this integration: [`personal-access-tokens-integration.md`](
 | Create project | `POST /api/v1/projects` with `{name}` | Current deployed create contract and permission behavior; older backend accepts optional group, subgroup, description and repository URL |
 | User search | `GET /api/v1/users?page=1&pageSize=20` | Live response exposes `id`, `name`, `email`, and `meta.hasNextPage`; search parameter and hidden email behavior remain unverified |
 | Project members | `GET /api/v1/projects/{projectId}/members` | Member/user/role fields, pagination, inherited membership behavior |
-| Add project member | `POST /api/v1/projects/{projectId}/members` with `{userId, roleId}` | Valid role IDs and lookup endpoint, duplicate behavior, response envelope |
+| Add project member | `POST /api/v1/projects/{projectId}/members` with `{userId, role}` (role **name**) | Valid role IDs and lookup endpoint, duplicate behavior, response envelope |
 | List tasks | `GET /api/v1/issues` with optional `projectId` | Not in the supplied guide. Shape taken from the older backend source (`IssueResponse`: `id`, `issueKey`, `projectId`, `projectName`, `assignedTo`, `assignedToName`, `status`, `priority`, `type`, `dueDate`, `createdAt`, `commentCount`), returned unpaged. Needs `issue:read`. Confirm against the deployed API |
 | Create assigned issue | `POST /api/v1/issues` with `{projectId, title, description, priority, type, assignedTo}` | Allowed priority/type values, response ID/URL fields, permission error envelope |
 
@@ -41,8 +41,8 @@ Source: [`docs/devportal/api-reference.md`](../devportal/api-reference.md), whic
 | Move project | `POST /projects/{id}/move` | `{groupId?, subGroupId?}` | **Guess**: the older backend has no move endpoint |
 | Delete project | `DELETE /projects/{id}` | none | Reference doc. Linked local folders are unlinked |
 | Remove member | `DELETE /projects/{id}/members/{memberId}` | none | Older backend. `memberId` is the membership `id` from the member list, not the user ID |
-| Change member role | `PUT /projects/{id}/members/{memberId}/role` | `{roleId}` | **Guess**: the older group-level body was `{newRole}` |
-| Invite by email | `POST /projects/{id}/invite` | `{nodeType: "project", email, roleId}` | Older backend |
+| Change member role | `PUT /projects/{id}/members/{memberId}/role` | `{role, roleId}` | **Unverified**: both spellings are sent |
+| Invite by email | `POST /projects/{id}/invite` | `{nodeType: "project", email, roleId}` | Checked against the deployed API: reads `roleId` |
 | Groups and subgroups: list, create, rename, delete | `/groups`, `/subgroups` | `{name, description?}`, subgroups add `groupId` and `parentSubGroupId?` | Older backend |
 | Task detail | `GET /issues/{id}` | none | Older backend (`IssueDetailResponse`) |
 | Edit task | `GET` then `PUT /issues/{id}` | `{title, description, priority, type, assignedTo, dueDate}` | Older backend |

@@ -163,7 +163,7 @@ test("member add sends selected user and role IDs and mirrors an email to local 
     await addDevPortalMember(store, "local", "u1", "r1");
     const post = requests.find((r) => r.init?.method === "POST")!;
     expect(post.url).toBe("https://portal.example.com/api/v1/projects/remote/members");
-    expect(JSON.parse(String(post.init?.body))).toEqual({ userId: "u1", roleId: "r1" });
+    expect(JSON.parse(String(post.init?.body))).toEqual({ userId: "u1", role: "Member" });
     expect(listMembers(store, { projectId: "local" }).members).toMatchObject([{ name: "Ann", email: "ann@example.com", scope: "project" }]);
     expect(await listDevPortalMembers(store, "local")).toEqual([]);
   });
@@ -323,7 +323,7 @@ test("members can be listed and added by portal project ID without a local link"
     }) as unknown as typeof fetch;
     const after = await addDevPortalMember(store, { remoteId: "remote-9" }, "u1", "r1");
     expect(after).toEqual([{ userId: "u1", name: "Sara", roleName: "Developer" }]);
-    expect(calls.find((c) => c.method === "POST")).toMatchObject({ url: "https://portal.example.com/api/v1/projects/remote-9/members", body: { userId: "u1", roleId: "r1" } });
+    expect(calls.find((c) => c.method === "POST")).toMatchObject({ url: "https://portal.example.com/api/v1/projects/remote-9/members", body: { userId: "u1", role: "Developer" } });
     expect(listMembers(store, { projectId: "local" }).members).toEqual([]);
   });
 });

@@ -90,12 +90,12 @@ test("removing a member and changing a role address the membership record, not t
   await withStore(async (store) => {
     const members = [{ id: "m-1", userId: "u1", userName: "Ada", roleName: "Developer" }, { id: "m-2", userId: "u2", userName: "Bo" }];
     const calls = portal({
-      "GET /projects/p1/members": members, "DELETE /projects/p1/members/m-1": {}, "PUT /projects/p1/members/m-2/role": {},
+      "GET /projects/p1/members": members, "DELETE /projects/p1/members/m-1": {}, "PUT /projects/p1/members/m-2/role": {}, "GET /roles": [{ id: "r9", name: "Lead" }],
     });
     await removeDevPortalMember(store, { remoteId: "p1" }, "u1");
     expect(calls.some((c) => c.method === "DELETE" && c.path === "/projects/p1/members/m-1")).toBe(true);
     await setDevPortalMemberRole(store, { remoteId: "p1" }, "u2", "r9");
-    expect(calls.find((c) => c.method === "PUT")?.body).toEqual({ roleId: "r9" });
+    expect(calls.find((c) => c.method === "PUT")?.body).toEqual({ role: "Lead", roleId: "r9" });
     await expect(removeDevPortalMember(store, { remoteId: "p1" }, "nobody")).rejects.toThrow("not a member");
   });
 });

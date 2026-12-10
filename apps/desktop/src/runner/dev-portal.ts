@@ -260,7 +260,8 @@ export async function addDevPortalMember(store: Store, target: MemberTarget, use
   if (before.some((m) => m.userId === userId)) throw new AppError("PORTAL_CONFLICT", "This user is already a project member.");
   verify();
   await portalRequest(store, `/projects/${encodeURIComponent(remoteId)}/members`, {
-    method: "POST", body: { userId, roleId },
+    // The portal looks the role up by name when adding a member (but by ID when inviting).
+    method: "POST", body: { userId, role: role.name },
   });
   // The local report identity is only kept for a linked folder; a portal-only project has no local team.
   if (local && user.email && !listMembers(store, { projectId: local.id }).members.some((m) => m.email === user.email))
