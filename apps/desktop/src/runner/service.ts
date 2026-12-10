@@ -58,6 +58,19 @@ import { listenLocal } from "./transport";
 import { RemoteWatcher, remoteFetcher } from "./remote-watch";
 import { AiToolkit } from "./ai-inventory";
 import { collectActivity, generateReport, getReportTemplate, putReportTemplate } from "./activity-report";
+// A reboot or crash leaves the lock behind, and the OS can hand its PID to an unrelated
+// program, so a live PID only counts when it is really a runner.
+export function isRunnerProcess(pid: number) {
+  try {
+    process.kill(pid, 0);
+  } catch {
+    return false;
+  }
+  if (process.platform === "win32") return true;
+  // Also rejects a Linux zombie, which ps lists without its arguments.
+  const ps = Bun.spawnSync(["ps", "-ww", "-p", String(pid), "-o", "command="]);
+  return ps.exitCode !== 0 || /\sserve$/.test(ps.stdout.toString().trim());
+}
 export async function serve() {
   preparePaths();
   const lock = dataDir + "/runner.lock";
@@ -73,21 +86,10 @@ export async function serve() {
       const pid = Number(readFileSync(lock, "utf8"));
       // Another process can observe the lock between creation and PID write.
       if (!pid && Date.now() - statSync(lock).mtimeMs < 5000) return;
+      if (pid && isRunnerProcess(pid)) return;
       try {
-        process.kill(pid, 0);
-        // Container PID 1 may leave a killed daemon as a zombie. Such a PID
-        // still passes kill(pid, 0), but cannot own a functioning service.
-        if (process.platform === "linux") {
-          const status = readFileSync(`/proc/${pid}/stat`, "utf8");
-          if (status.slice(status.lastIndexOf(")") + 2).startsWith("Z "))
-            throw new Error("Previous runner exited");
-        }
-        return;
-      } catch {
-        try {
-          unlinkSync(lock);
-        } catch {}
-      }
+        unlinkSync(lock);
+      } catch {}
     }
   }
   if (!owned)
