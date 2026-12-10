@@ -31,7 +31,7 @@ import { browseFolders } from "./folders";
 import {
   listCategoryGitAccess, listProjectGitAccess, getCategoryGitAccessToken, getProjectGitAccessToken, putCategoryGitAccess,
   putProjectGitAccess, addGitHost, removeGitHost, getLatestPipelines, listGitHosts, deleteCategoryGitAccess, deleteProjectGitAccess,
-  listBranchPipelines, deleteBranch, renameBranch,
+  listBranchPipelines, deleteBranch, deleteBranches, renameBranch,
   getBranchPipelineDetail, getBranchJobErrors, retryBranchJobs,
 } from "./branch-pipelines";
 import { getPullRequest, listPullRequests, submitPullRequestReview } from "./pull-requests";
@@ -597,6 +597,10 @@ export async function serve() {
       case "delete_branch": {
         const p = methods.delete_branch.parse(raw);
         return deleteBranch(store, store.project(p.projectId), p.branch);
+      }
+      case "delete_branches": {
+        const p = methods.delete_branches.parse(raw);
+        return deleteBranches(store, store.project(p.projectId), p.branches);
       }
       case "rename_branch": {
         const p = methods.rename_branch.parse(raw);

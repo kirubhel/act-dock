@@ -24,6 +24,7 @@ import {
 } from "@/components/ui/dialog";
 import { api, openExternal } from "@/lib/api";
 import { fail } from "./common";
+import { BranchCleanup } from "./branch-cleanup";
 import type { BranchPipelines, CategoryGitAccess, GitProvider, Project, RemoteJobErrors, RemotePipelineDetail } from "../../shared/contracts";
 
 type Scope = { category: string; projectId?: never } | { projectId: string; category?: never };
@@ -154,6 +155,7 @@ export function BranchPipelinePanel({ project, onConfigure, selected, onSelect, 
   const [renamingBranch, setRenamingBranch] = useState<string | null>(null);
   const [newBranchName, setNewBranchName] = useState("");
   const [actionBusy, setActionBusy] = useState(false);
+  const [cleaning, setCleaning] = useState(false);
   const [collapsed, setCollapsed] = useState(readCollapsed);
   const request = useRef(0);
   const shown = useRef(false);
@@ -175,20 +177,31 @@ export function BranchPipelinePanel({ project, onConfigure, selected, onSelect, 
     } finally { if (current === request.current) setLoading(false); }
   }
 
-  useEffect(() => {
-    setData(null); setError(""); setLoading(false); onSelect(null);
-    return () => { request.current++; };
-  }, [project.id]);
-
-  // Only a list that is already showing is refreshed: reloading must not start Git requests for projects nobody opened.
-  useEffect(() => {
-    if (!reloadSignal || !shown.current) return;
+  /** Re-reads the list while it stays on screen. */
+  function refresh() {
     const current = ++request.current;
     setLoading(true);
     api("list_branch_pipelines", { projectId: project.id })
       .then((result) => { if (current === request.current) { setData(result); setError(""); } })
       .catch((e) => { if (current === request.current) setError(fail(e)); })
       .finally(() => { if (current === request.current) setLoading(false); });
+  }
+
+  function removeBranches(names: string[]) {
+    if (selected && names.includes(selected)) onSelect(null);
+    setData((previous) => previous && { ...previous, branches: previous.branches.filter((b) => !names.includes(b.branch)) });
+    refresh();
+  }
+
+  useEffect(() => {
+    setCleaning(false);
+    setData(null); setError(""); setLoading(false); onSelect(null);
+    return () => { request.current++; };
+  }, [project.id]);
+
+  // Only a list that is already showing is refreshed: reloading must not start Git requests for projects nobody opened.
+  useEffect(() => {
+    if (reloadSignal && shown.current) refresh();
   }, [reloadSignal]);
 
   const branches = data?.branches || [];
@@ -302,6 +315,9 @@ export function BranchPipelinePanel({ project, onConfigure, selected, onSelect, 
             >
               No pipeline ({noPipelineCount})
             </Button>
+            <Button size="sm" variant="outline" className="h-6 px-2 text-[11px] ml-auto" onClick={() => setCleaning(true)}>
+              <Trash2 className="size-3" /> Clean up
+            </Button>
           </div>
 
           <div className="relative">
@@ -406,6 +422,10 @@ export function BranchPipelinePanel({ project, onConfigure, selected, onSelect, 
         </>
       )}
       </div>
+
+      {cleaning && data && (
+        <BranchCleanup project={project} data={data} onClose={() => setCleaning(false)} onDeleted={removeBranches} />
+      )}
 
       {/* Delete Branch Confirmation Dialog */}
       <AlertDialog open={!!deletingBranch} onOpenChange={(open) => { if (!open && !actionBusy) setDeletingBranch(null); }}>

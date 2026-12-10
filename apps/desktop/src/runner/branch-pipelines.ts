@@ -5,6 +5,8 @@ import { AppError, type BranchPipelines, type LatestPipelines, type PipelineStat
 import { nativeHelper } from "./native-helper";
 import { Store } from "./store";
 
+import { isPermanentBranch } from "../shared/branches";
+import { mapLimit } from "./map-limit";
 const git = promisify(execFile);
 export type Credential = {
   id: string;
@@ -292,28 +294,29 @@ export async function fetchBranchPipelines(
   if (provider === "github") {
     const base = `${api}/repos/${repository}`;
     const [branches, runs] = await Promise.all([
-      json<{ name: string }[]>(`${base}/branches?per_page=100`, headers),
+      json<{ name: string; protected?: boolean }[]>(`${base}/branches?per_page=100`, headers),
       json<{ workflow_runs: { id: number; head_branch: string | null; status: string; conclusion: string | null; name: string; html_url: string; updated_at: string }[] }>(`${base}/actions/runs?per_page=100`, headers),
     ]);
     const latest = new Map<string, (typeof runs.workflow_runs)[number]>();
     for (const run of runs.workflow_runs) if (run.head_branch && !latest.has(run.head_branch)) latest.set(run.head_branch, run);
-    return { provider, repository, host: remote.host, branches: branches.map(({ name }) => {
+    return { provider, repository, host: remote.host, branches: branches.map(({ name, protected: locked }) => {
       const run = latest.get(name);
-      return { branch: name, status: run?.status || "no recent pipeline",
+      return { branch: name, status: run?.status || "no recent pipeline", ...(locked ? { locked } : {}),
         ...(run?.conclusion ? { conclusion: run.conclusion } : {}),
         ...(run ? { id: run.id, name: run.name, url: run.html_url, updatedAt: run.updated_at } : {}) };
     }) };
   }
   const base = `${api}/projects/${encodeURIComponent(repository)}`;
   const [branches, runs] = await Promise.all([
-    json<{ name: string }[]>(`${base}/repository/branches?per_page=100`, headers),
+    json<{ name: string; default?: boolean; protected?: boolean; merged?: boolean }[]>(`${base}/repository/branches?per_page=100`, headers),
     json<{ id: number; ref: string; status: string; web_url: string; updated_at: string }[]>(`${base}/pipelines?per_page=100`, headers),
   ]);
   const latest = new Map<string, (typeof runs)[number]>();
   for (const run of runs) if (!latest.has(run.ref)) latest.set(run.ref, run);
-  return { provider, repository, host: remote.host, branches: branches.map(({ name }) => {
+  return { provider, repository, host: remote.host, branches: branches.map(({ name, default: isDefault, protected: isProtected, merged }) => {
     const run = latest.get(name);
     return { branch: name, status: run?.status || "no recent pipeline",
+      ...(isDefault || isProtected ? { locked: true } : {}), ...(merged ? { merged } : {}),
       ...(run ? { id: run.id, url: run.web_url, updatedAt: run.updated_at } : {}) };
   }) };
 }
@@ -564,6 +567,39 @@ export async function deleteBranch(
     const message = apiErr?.message || gitError || "Failed to delete branch.";
     throw new AppError(apiErr?.code || "DELETE_BRANCH_FAILED", message);
   }
+}
+
+/** One push deletes everything the server accepts; only what is left is retried one at a time. Local branches are kept. */
+export async function deleteBranches(store: Store, project: Project, branches: string[]) {
+  const failed: { branch: string; message: string }[] = [];
+  const wanted = [...new Set(branches)].filter((branch) => {
+    const problem = isPermanentBranch(branch) ? "This is a permanent branch." : !isValidBranchName(branch) || branch.startsWith("-") ? "Not a valid branch name." : "";
+    if (problem) failed.push({ branch, message: problem });
+    return !problem;
+  });
+  const push = async (names: string[]) => {
+    let out: string;
+    try {
+      out = (await git("git", ["push", "--porcelain", "origin", "--delete", ...names.map((n) => `refs/heads/${n}`)],
+        { cwd: project.path, timeout: 30000 })).stdout;
+    } catch (error: any) {
+      out = String(error?.stdout || "");
+    }
+    return new Set([...out.matchAll(/^-\t:refs\/heads\/([^\t]+)\t/gm)].map((match) => match[1]));
+  };
+  const deleted = wanted.length ? [...await push(wanted)] : [];
+  await mapLimit(wanted.filter((branch) => !deleted.includes(branch)), 4, async (branch) => {
+    try {
+      if (!(await push([branch])).has(branch)) {
+        const { remote, token } = await projectRemoteAndToken(store, project);
+        await executeDeleteBranch(remote, token, branch);
+      }
+      deleted.push(branch);
+    } catch (error: any) {
+      failed.push({ branch, message: error?.message || "Failed to delete branch." });
+    }
+  });
+  return { deleted, failed };
 }
 
 export async function executeDeleteBranch(

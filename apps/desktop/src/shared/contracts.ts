@@ -289,6 +289,10 @@ export type BranchPipeline = {
   name?: string;
   url?: string;
   updatedAt?: string;
+  /** The default or a protected branch. */
+  locked?: boolean;
+  /** Already merged into the default branch. Only GitLab reports this. */
+  merged?: boolean;
 };
 export type RemotePipelineJob = {
   id: number;
@@ -724,6 +728,7 @@ export const methods = {
   remove_git_host: z.object({ host: z.string().trim().min(1).max(260) }),
   list_branch_pipelines: z.object({ projectId: z.string() }),
   delete_branch: z.object({ projectId: z.string(), branch: z.string().trim().min(1) }),
+  delete_branches: z.object({ projectId: z.string(), branches: z.array(z.string().trim().min(1)).min(1).max(100) }),
   rename_branch: z.object({ projectId: z.string(), oldBranch: z.string().trim().min(1), newBranch: z.string().trim().min(1) }),
   get_branch_pipeline_detail: z.object({ projectId: z.string(), pipelineId: z.number().int().positive() }),
   get_branch_job_errors: z.object({ projectId: z.string(), jobId: z.number().int().positive() }),
@@ -867,7 +872,7 @@ export const methods = {
 } as const;
 export type Method = keyof typeof methods;
 /** Methods that wait on the local Claude CLI and may legitimately take minutes. */
-const slowMethods: readonly Method[] = ["ask_dev_portal", "review_pull_request_with_claude", "ask_claude_about_pull_request", "scan_ai_inventory", "scan_ai_usage", "collect_activity", "generate_report", "remove_ai_items", "repair_ai_links"];
+const slowMethods: readonly Method[] = ["ask_dev_portal", "review_pull_request_with_claude", "ask_claude_about_pull_request", "scan_ai_inventory", "scan_ai_usage", "collect_activity", "generate_report", "remove_ai_items", "repair_ai_links", "delete_branches"];
 export const requestTimeoutMs = (method: Method) => (slowMethods.includes(method) ? 300_000 : undefined);
 export type Results = Omit<ExecutionResults, "patch_settings"> & {
   get_execution_config: {
@@ -945,6 +950,7 @@ export type Results = Omit<ExecutionResults, "patch_settings"> & {
   remove_git_host: string[];
   list_branch_pipelines: BranchPipelines;
   delete_branch: { ok: boolean; branch: string };
+  delete_branches: { deleted: string[]; failed: { branch: string; message: string }[] };
   rename_branch: { ok: boolean; oldBranch: string; newBranch: string };
   get_branch_pipeline_detail: RemotePipelineDetail;
   get_branch_job_errors: RemoteJobErrors;
@@ -1223,8 +1229,10 @@ export const responses = {
       id: z.number().int().positive().optional(),
       branch: z.string(), status: z.string(), conclusion: z.string().optional(),
       name: z.string().optional(), url: z.string().optional(), updatedAt: z.string().optional(),
+      locked: z.boolean().optional(), merged: z.boolean().optional(),
     })),
   }),
+  delete_branches: z.object({ deleted: z.array(z.string()), failed: z.array(z.object({ branch: z.string(), message: z.string() })) }),
   delete_branch: z.object({ ok: z.boolean(), branch: z.string() }),
   rename_branch: z.object({ ok: z.boolean(), oldBranch: z.string(), newBranch: z.string() }),
   get_branch_pipeline_detail: z.object({
