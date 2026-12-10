@@ -82,7 +82,7 @@ test("moving a project needs a destination", async () => {
     const calls = portal({ "POST /projects/p1/move": {}, "GET /projects/p1": { id: "p1", name: "One", groupId: "g2" } });
     await expect(moveDevPortalProject(store, "p1", {})).rejects.toThrow("Choose a group");
     expect((await moveDevPortalProject(store, "p1", { groupId: "g2" })).groupId).toBe("g2");
-    expect(calls.find((c) => c.method === "POST")?.body).toEqual({ groupId: "g2" });
+    expect(calls.find((c) => c.method === "POST")?.body).toEqual({ targetGroupId: "g2" });
   });
 });
 

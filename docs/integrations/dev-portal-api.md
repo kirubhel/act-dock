@@ -38,7 +38,7 @@ Source: [`docs/devportal/api-reference.md`](../devportal/api-reference.md), whic
 | --- | --- | --- | --- |
 | New project (name, description, group, subgroup, repository) | `POST /projects` | `{name, description?, groupId?, subGroupId?, repositoryUrl?}` | Older backend |
 | Edit project, set active | `GET` then `PUT /projects/{id}` | full record with the change | Older backend |
-| Move project | `POST /projects/{id}/move` | `{groupId?, subGroupId?}` | **Guess**: the older backend has no move endpoint |
+| Move project | `POST /projects/{id}/move` | `{targetGroupId?, targetSubGroupId?}` | Field names taken from the deployed API's validation error |
 | Delete project | `DELETE /projects/{id}` | none | Reference doc. Linked local folders are unlinked |
 | Remove member | `DELETE /projects/{id}/members/{memberId}` | none | Older backend. `memberId` is the membership `id` from the member list, not the user ID |
 | Change member role | `PUT /projects/{id}/members/{memberId}/role` | `{role, roleId}` | **Unverified**: both spellings are sent |

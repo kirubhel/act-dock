@@ -76,7 +76,7 @@ export async function deleteDevPortalProject(store: Store, remoteId: string): Pr
 }
 export async function moveDevPortalProject(store: Store, remoteId: string, to: { groupId?: string; subGroupId?: string }): Promise<PortalProjectDetail> {
   if (!to.groupId && !to.subGroupId) throw new AppError("PORTAL_INPUT_INVALID", "Choose a group or subgroup to move the project to.");
-  await portalRequest(store, `/projects/${enc(remoteId)}/move`, { method: "POST", body: cleaned({ groupId: to.groupId, subGroupId: to.subGroupId }) });
+  await portalRequest(store, `/projects/${enc(remoteId)}/move`, { method: "POST", body: cleaned({ targetGroupId: to.groupId, targetSubGroupId: to.subGroupId }) });
   return getDevPortalProject(store, remoteId);
 }
 
