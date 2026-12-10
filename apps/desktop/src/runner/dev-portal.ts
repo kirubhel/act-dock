@@ -7,6 +7,7 @@ type StoredConfig = { baseUrl: string } & Credential;
 export type PortalConfig = { baseUrl?: string; tokenConfigured: boolean };
 export type PortalProject = {
   id: string; name: string; description?: string; groupId?: string; subGroupId?: string; repositoryUrl?: string; isActive?: boolean;
+  groupName?: string; subGroupName?: string;
 };
 export type PortalUser = { id: string; name: string; email?: string };
 export type PortalRole = { id: string; name: string };
@@ -61,13 +62,19 @@ export function deleteDevPortalConfig(store: Store): null {
   return null;
 }
 
-export type PortalMethod = "GET" | "POST" | "PUT" | "PATCH" | "DELETE";
-export async function portalResponse(store: Store, path: string, init: { method?: PortalMethod; body?: unknown; maxBytes?: number } = {}): Promise<{ data: unknown; meta?: unknown }> {
+/** For requests that cannot go through the JSON envelope, such as downloading a build file. */
+export function portalAuth(store: Store): { baseUrl: string; token: string } {
   const c = stored(store), token = c && decryptToken(store, c);
   if (!c || !token) throw new AppError("PORTAL_NOT_CONFIGURED", "Connect Dev Portal in General settings first.");
+  return { baseUrl: c.baseUrl, token };
+}
+
+export type PortalMethod = "GET" | "POST" | "PUT" | "PATCH" | "DELETE";
+export async function portalResponse(store: Store, path: string, init: { method?: PortalMethod; body?: unknown; maxBytes?: number } = {}): Promise<{ data: unknown; meta?: unknown }> {
+  const { baseUrl, token } = portalAuth(store);
   let response: Response;
   try {
-    response = await fetch(c.baseUrl + path, {
+    response = await fetch(baseUrl + path, {
       method: init.method || "GET", redirect: "manual", signal: AbortSignal.timeout(20_000),
       headers: { Authorization: `Bearer ${token}`, Accept: "application/json",
         ...(init.body === undefined ? {} : { "Content-Type": "application/json" }) },
@@ -136,6 +143,8 @@ export const portalProject = (p: Record<string, unknown>): PortalProject => ({
   ...(optionalString(p.groupId) ? { groupId: optionalString(p.groupId) } : {}),
   ...(optionalString(p.subGroupId) ? { subGroupId: optionalString(p.subGroupId) } : {}),
   ...(optionalString(p.repositoryUrl) ? { repositoryUrl: optionalString(p.repositoryUrl) } : {}),
+  ...(optionalString(p.groupName) ? { groupName: optionalString(p.groupName) } : {}),
+  ...(optionalString(p.subGroupName) ? { subGroupName: optionalString(p.subGroupName) } : {}),
   ...(typeof p.isActive === "boolean" ? { isActive: p.isActive } : {}),
 });
 export async function listDevPortalProjects(store: Store): Promise<PortalProject[]> {

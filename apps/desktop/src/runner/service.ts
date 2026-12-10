@@ -47,6 +47,7 @@ import {
   listDevPortalRoles, listDevPortalTasks, listDevPortalUsers, publishDevPortalProject, putDevPortalConfig, unlinkDevPortalProject,
 } from "./dev-portal";
 import { askDevPortal } from "./dev-portal-ask";
+import { downloadDevPortalBuild, listDevPortalBuilds } from "./dev-portal-builds";
 import {
   addDevPortalTaskComment, createDevPortalGroup, createDevPortalSubGroup, deleteDevPortalGroup, deleteDevPortalProject,
   deleteDevPortalSubGroup, deleteDevPortalTask, getDevPortalProject, getDevPortalTask, inviteDevPortalMember,
@@ -134,6 +135,7 @@ export async function serve() {
             "preflight",
             "concurrency",
             "metrics",
+            "app-store",
           ],
         };
       case "get_runner_snapshot":
@@ -468,6 +470,10 @@ export async function serve() {
         return checkDevPortalConnection(store);
       case "list_dev_portal_projects":
         return listDevPortalProjects(store);
+      case "list_dev_portal_builds":
+        return listDevPortalBuilds(store);
+      case "download_dev_portal_build":
+        return downloadDevPortalBuild(store, methods.download_dev_portal_build.parse(raw).id);
       case "create_dev_portal_project": {
         const { name, ...extra } = methods.create_dev_portal_project.parse(raw);
         return createDevPortalProject(store, name, extra);

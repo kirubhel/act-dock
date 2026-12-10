@@ -20,6 +20,8 @@ const features: Partial<Record<Method, string>> = {
   get_runner_snapshot: "events",
   read_events: "events",
   get_run_metrics: "metrics",
+  list_dev_portal_builds: "app-store",
+  download_dev_portal_build: "app-store",
 };
 export function requiredFeature(method: Method, params: unknown) {
   if (

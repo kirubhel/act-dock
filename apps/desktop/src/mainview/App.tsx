@@ -1,6 +1,6 @@
 import { APP_VERSION } from "../shared/version";
 import brandMark from "../../assets/brand/pipeline-loop.png";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { ThemeProvider, useTheme } from "next-themes";
 import { toast } from "sonner";
 import { announce, useRemotePipelineWatch } from "@/lib/remote-watch";
@@ -30,6 +30,7 @@ import {
   CircleCheck,
   CircleX,
   GitPullRequest,
+  Package,
   LoaderCircle,
   Trash2,
   Terminal,
@@ -84,6 +85,8 @@ import { BranchPipelinePanel, GitAccessSettings, RemotePipelineView, type Remote
 import { TeamSettings } from "@/components/team";
 import { CreateDevPortalTaskDialog } from "@/components/create-dev-portal-task";
 import { DevPortalProjectsView } from "@/components/dev-portal-projects";
+import { AppStoreView } from "@/components/app-store";
+import { byGroup } from "@/lib/app-store";
 import { AiToolkitView } from "@/components/ai-toolkit";
 import { ReportView } from "@/components/report";
 import { PullRequestPanel, PullRequestReview, type PullRequestSelection } from "@/components/pull-requests";
@@ -125,7 +128,8 @@ type View =
   | "health"
   | "ai"
   | "report"
-  | "dev-portal";
+  | "dev-portal"
+  | "app-store";
 function Workspace() {
   const [projects, setProjects] = useState<Project[]>([]),
     [runs, setRuns] = useState<Run[]>([]),
@@ -779,13 +783,22 @@ function Workspace() {
                     {portalProjects.length > 0 && <span className="ml-auto text-xs text-muted-foreground">{portalProjects.length}</span>}
                   </SidebarMenuButton>
                 </SidebarMenuItem>
-                {portalProjects.map((item) => <SidebarMenuItem key={item.id}>
-                  <SidebarMenuButton size="sm" isActive={view === "dev-portal" && selectedPortal === item.id}
-                    onClick={() => { setSelectedPortal(item.id); setView("dev-portal"); closeNavigation(); }} tooltip={item.id}>
-                    <Boxes className="size-3.5 shrink-0 text-muted-foreground" />
-                    <span className="truncate">{item.name}</span>
+                <SidebarMenuItem>
+                  <SidebarMenuButton isActive={view === "app-store"} onClick={() => { setView("app-store"); closeNavigation(); }}>
+                    <Package className="size-4" /><span>App Store</span>
                   </SidebarMenuButton>
-                </SidebarMenuItem>)}
+                </SidebarMenuItem>
+                {byGroup(portalProjects).map((group, _, all) => <Fragment key={group.name}>
+                  {(group.name || all.length > 1) && <li className="px-2 pt-2 text-[11px] text-muted-foreground truncate">{group.name || "No group"}</li>}
+                  {group.items.map((item) => <SidebarMenuItem key={item.id}>
+                    <SidebarMenuButton size="sm" isActive={view === "dev-portal" && selectedPortal === item.id}
+                      onClick={() => { setSelectedPortal(item.id); setView("dev-portal"); closeNavigation(); }}
+                      tooltip={item.subGroupName ? `${item.subGroupName} · ${item.id}` : item.id}>
+                      <Boxes className="size-3.5 shrink-0 text-muted-foreground" />
+                      <span className="truncate">{item.name}</span>
+                    </SidebarMenuButton>
+                  </SidebarMenuItem>)}
+                </Fragment>)}
                 {!portalConfig.tokenConfigured && !portalLoading && <p className="sidebar-empty">Connect in Settings to see portal projects.</p>}
                 {portalError && <p className="sidebar-empty text-destructive" role="alert">{portalError}</p>}
               </SidebarMenu>
@@ -952,6 +965,8 @@ function Workspace() {
                         ? "AI toolkit"
                         : view === "report"
                           ? "Generate report"
+                          : view === "app-store"
+                            ? "App Store"
                           : view === "dev-portal"
                             ? portalProjects.find((item) => item.id === selectedPortal)?.name || "Projects"
                           : "Settings"}
@@ -1370,6 +1385,11 @@ function Workspace() {
         {view === "report" && (
           <ScrollArea className="page-scroll">
             <ReportView />
+          </ScrollArea>
+        )}
+        {view === "app-store" && (
+          <ScrollArea className="page-scroll">
+            <AppStoreView onOpenSettings={() => { setSettingsTab("general"); setView("settings"); }} />
           </ScrollArea>
         )}
         {view === "dev-portal" && (

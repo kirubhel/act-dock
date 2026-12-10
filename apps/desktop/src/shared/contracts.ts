@@ -207,7 +207,14 @@ export const devPortalConfigSchema = z.object({ baseUrl: z.string().optional(), 
 export const devPortalProjectSchema = z.object({
   id: z.string(), name: z.string(), description: z.string().optional(), groupId: z.string().optional(),
   subGroupId: z.string().optional(), repositoryUrl: z.string().optional(), isActive: z.boolean().optional(),
+  groupName: z.string().optional(), subGroupName: z.string().optional(),
 });
+export const devPortalBuildSchema = z.object({
+  id: z.string(), appId: z.string(), appName: z.string(), groupName: z.string().optional(), version: z.string(), platform: z.string(),
+  notes: z.string().optional(), fileName: z.string().optional(), fileSize: z.number().optional(), uploadedBy: z.string().optional(),
+  releasedAt: z.string().optional(), external: z.boolean(),
+});
+export type DevPortalBuild = z.infer<typeof devPortalBuildSchema>;
 export const devPortalUserSchema = z.object({ id: z.string(), name: z.string(), email: z.string().optional() });
 export const devPortalRoleSchema = z.object({ id: z.string(), name: z.string() });
 export const devPortalMemberSchema = z.object({ userId: z.string(), name: z.string(), email: z.string().optional(), roleName: z.string().optional(), memberId: z.string().optional() });
@@ -638,6 +645,8 @@ export const methods = {
   delete_dev_portal_config: z.object({}).optional(),
   check_dev_portal_connection: z.object({}).optional(),
   list_dev_portal_projects: z.object({}).optional(),
+  list_dev_portal_builds: z.object({}).optional(),
+  download_dev_portal_build: z.object({ id: z.string().min(1) }),
   create_dev_portal_project: z.object({
     name: z.string().trim().min(1).max(63), description: z.string().trim().max(2000).optional(),
     groupId: z.string().min(1).optional(), subGroupId: z.string().min(1).optional(),
@@ -872,7 +881,7 @@ export const methods = {
 } as const;
 export type Method = keyof typeof methods;
 /** Methods that wait on the local Claude CLI and may legitimately take minutes. */
-const slowMethods: readonly Method[] = ["ask_dev_portal", "review_pull_request_with_claude", "ask_claude_about_pull_request", "scan_ai_inventory", "scan_ai_usage", "collect_activity", "generate_report", "remove_ai_items", "repair_ai_links", "delete_branches"];
+const slowMethods: readonly Method[] = ["download_dev_portal_build", "list_dev_portal_builds", "ask_dev_portal", "review_pull_request_with_claude", "ask_claude_about_pull_request", "scan_ai_inventory", "scan_ai_usage", "collect_activity", "generate_report", "remove_ai_items", "repair_ai_links", "delete_branches"];
 export const requestTimeoutMs = (method: Method) => (slowMethods.includes(method) ? 300_000 : undefined);
 export type Results = Omit<ExecutionResults, "patch_settings"> & {
   get_execution_config: {
@@ -904,6 +913,8 @@ export type Results = Omit<ExecutionResults, "patch_settings"> & {
   delete_dev_portal_config: null;
   check_dev_portal_connection: { connected: true; projectCount: number };
   list_dev_portal_projects: DevPortalProject[];
+  list_dev_portal_builds: DevPortalBuild[];
+  download_dev_portal_build: { path?: string; url?: string };
   create_dev_portal_project: DevPortalProject;
   link_dev_portal_project: Project;
   unlink_dev_portal_project: Project;
@@ -1177,6 +1188,8 @@ export const responses = {
   delete_dev_portal_config: z.null(),
   check_dev_portal_connection: z.object({ connected: z.literal(true), projectCount: z.number() }),
   list_dev_portal_projects: z.array(devPortalProjectSchema),
+  list_dev_portal_builds: z.array(devPortalBuildSchema),
+  download_dev_portal_build: z.object({ path: z.string().optional(), url: z.string().optional() }),
   create_dev_portal_project: devPortalProjectSchema,
   link_dev_portal_project: projectSchema,
   unlink_dev_portal_project: projectSchema,
