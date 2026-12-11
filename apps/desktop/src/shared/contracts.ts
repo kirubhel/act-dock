@@ -741,7 +741,7 @@ export const methods = {
   rename_branch: z.object({ projectId: z.string(), oldBranch: z.string().trim().min(1), newBranch: z.string().trim().min(1) }),
   get_branch_pipeline_detail: z.object({ projectId: z.string(), pipelineId: z.number().int().positive() }),
   get_branch_job_errors: z.object({ projectId: z.string(), jobId: z.number().int().positive() }),
-  retry_branch_jobs: z.object({ projectId: z.string(), pipelineId: z.number().int().positive(), jobId: z.number().int().positive().optional() }),
+  retry_branch_jobs: z.object({ projectId: z.string(), pipelineId: z.number().int().positive(), jobId: z.number().int().positive().optional(), play: z.boolean().optional() }),
   list_pull_requests: z.object({ projectId: z.string() }),
   collect_activity: reportRange.extend({ fetch: z.boolean().default(true) }),
   get_report_template: z.object({}).default({}),

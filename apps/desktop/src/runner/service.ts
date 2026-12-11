@@ -622,7 +622,7 @@ export async function serve() {
       }
       case "retry_branch_jobs": {
         const p = methods.retry_branch_jobs.parse(raw);
-        return retryBranchJobs(store, store.project(p.projectId), p.pipelineId, p.jobId);
+        return retryBranchJobs(store, store.project(p.projectId), p.pipelineId, p.jobId, p.play);
       }
       case "list_pull_requests": {
         const p = methods.list_pull_requests.parse(raw);

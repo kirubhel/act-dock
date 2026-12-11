@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { ArrowUpRight, ChevronDown, ChevronRight, GitBranch, LoaderCircle, Pencil, RefreshCw, RotateCcw, Search, Trash2 } from "lucide-react";
+import { ArrowUpRight, ChevronDown, ChevronRight, GitBranch, LoaderCircle, Play, Pencil, RefreshCw, RotateCcw, Search, Trash2 } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -582,12 +582,12 @@ export function RemotePipelineView({ selection, onClose, reloadSignal = 0 }: { s
   const live = !!detail?.jobs.some((job) => isRunningJob(job) || isWaitingJob(job));
   const failedJobs = detail?.jobs.filter(isFailed) ?? [];
 
-  async function retry(jobId?: number) {
+  async function retry(jobId?: number, play?: boolean) {
     if (!branch.id || retrying) return;
     setRetrying(jobId ?? "all");
     try {
-      await api("retry_branch_jobs", { projectId, pipelineId: branch.id, ...(jobId ? { jobId } : {}) });
-      toast.success(jobId ? "Job restarted" : "Failed jobs restarted");
+      await api("retry_branch_jobs", { projectId, pipelineId: branch.id, ...(jobId ? { jobId } : {}), ...(play ? { play } : {}) });
+      toast.success(play ? "Job started" : jobId ? "Job restarted" : "Failed jobs restarted");
       // The provider needs a moment before the restarted jobs report as running.
       await new Promise((resolve) => setTimeout(resolve, 1500));
       await load(branch, true);
@@ -715,6 +715,11 @@ export function RemotePipelineView({ selection, onClose, reloadSignal = 0 }: { s
                   {isFailed(job) && (
                     <Button size="sm" variant="outline" className="h-6 px-2 text-xs" disabled={!!retrying || loading} onClick={() => void retry(job.id)}>
                       <RotateCcw className={`size-3 ${retrying === job.id ? "animate-spin" : ""}`} /> Retry
+                    </Button>
+                  )}
+                  {provider === "gitlab" && job.status === "manual" && (
+                    <Button size="sm" variant="outline" className="h-6 px-2 text-xs" disabled={!!retrying || loading} onClick={() => void retry(job.id, true)}>
+                      {retrying === job.id ? <LoaderCircle className="size-3 animate-spin" /> : <Play className="size-3" />} Run
                     </Button>
                   )}
                   {job.conclusion || job.status}

@@ -276,10 +276,12 @@ test("GitHub and GitLab executeRetryJobs target one job or every failed job", as
   const gl = parseRemote("git@gitlab.com:group/repo.git");
   await executeRetryJobs(gl, "t", 7, 12);
   await executeRetryJobs(gl, "t", 7);
+  await executeRetryJobs(gl, "t", 7, 13, true);
   expect(calls.map((c) => `${c.method} ${c.url}`)).toEqual([
     "POST https://api.github.com/repos/team/repo/actions/jobs/9/rerun",
     "POST https://api.github.com/repos/team/repo/actions/runs/42/rerun-failed-jobs",
     "POST https://gitlab.com/api/v4/projects/group%2Frepo/jobs/12/retry",
     "POST https://gitlab.com/api/v4/projects/group%2Frepo/pipelines/7/retry",
+    "POST https://gitlab.com/api/v4/projects/group%2Frepo/jobs/13/play",
   ]);
 });

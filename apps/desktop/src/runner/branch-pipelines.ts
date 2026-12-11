@@ -451,15 +451,15 @@ export async function fetchBranchJobErrors(
   return readTail(await fetch(signed, { redirect: "error", signal: AbortSignal.timeout(12000) }));
 }
 
-export async function retryBranchJobs(store: Store, project: Project, pipelineId: number, jobId?: number) {
+export async function retryBranchJobs(store: Store, project: Project, pipelineId: number, jobId?: number, play?: boolean) {
   const { remote, token } = await projectRemoteAndToken(store, project);
-  await executeRetryJobs(remote, token, pipelineId, jobId);
+  await executeRetryJobs(remote, token, pipelineId, jobId, play);
   return { ok: true };
 }
 
-/** One job when `jobId` is given, otherwise every failed job of the pipeline. */
+/** One job when `jobId` is given, otherwise every failed job of the pipeline. `play` starts a GitLab manual job. */
 export async function executeRetryJobs(
-  remote: ReturnType<typeof parseRemote>, token: string, pipelineId: number, jobId?: number,
+  remote: ReturnType<typeof parseRemote>, token: string, pipelineId: number, jobId?: number, play?: boolean,
 ): Promise<void> {
   const { provider, repository, api } = remote;
   if (provider === "github") {
@@ -469,7 +469,7 @@ export async function executeRetryJobs(
     return;
   }
   const base = `${api}/projects/${encodeURIComponent(repository)}`;
-  await requestApi(jobId ? `${base}/jobs/${jobId}/retry` : `${base}/pipelines/${pipelineId}/retry`, "POST",
+  await requestApi(jobId ? `${base}/jobs/${jobId}/${play ? "play" : "retry"}` : `${base}/pipelines/${pipelineId}/retry`, "POST",
     { "PRIVATE-TOKEN": token, Accept: "application/json" });
 }
 
